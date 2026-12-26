@@ -7,7 +7,7 @@ import { APP_NAME } from '@/lib/brand'
 import {
   IconAnalytics, IconBroadcasts, IconBell, IconCarts, IconCatalog, IconChatbot, IconChevronLeft, IconChevronRight,
   IconClock, IconContacts, IconDashboard, IconFlows, IconInbox, IconIntegrations, IconPipelines, IconPopup,
-  IconChevronDown, IconSegments, IconSettings, IconStore, IconTemplates, IconWhatsApp,
+  IconChevronDown, IconSegments, IconSettings, IconStore, IconTemplates, LogoMark,
 } from '@/components/icons'
 
 export type NavGroup = 'main' | 'more' | 'shop' | 'end'
@@ -100,12 +100,7 @@ export function Sidebar({
       style={{ width: expanded ? 232 : 64, minWidth: expanded ? 232 : 64, background: '#0B1F16' }}
     >
       <div className="flex items-center gap-2.5 px-4 pt-[18px] pb-3.5">
-        <div
-          className="flex h-8 w-8 min-w-8 items-center justify-center rounded-[9px]"
-          style={{ background: '#16A34A' }}
-        >
-          <IconWhatsApp size={18} style={{ color: '#fff' }} />
-        </div>
+        <LogoMark size={32} />
         {expanded && (
           <div
             className="text-[19px] font-extrabold tracking-[-0.02em] text-white"

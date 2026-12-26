@@ -185,7 +185,7 @@ function ContactsScreen() {
     const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `wasify-contacts-${new Date().toISOString().slice(0, 10)}.csv`
+    a.download = `leadnest-contacts-${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(a.href)
     toast(`${num(all.length)} contacts exported`)

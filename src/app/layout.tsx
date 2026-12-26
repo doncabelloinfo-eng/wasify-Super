@@ -3,7 +3,7 @@ import { APP_NAME } from '@/lib/brand'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'Don Cabello B2B',
+  title: `${APP_NAME} | Don Cabello B2B`,
   description: 'WhatsApp and email inbox, B2B leads and dashboard of Don Cabello.',
   icons: { icon: '/favicon.svg', apple: '/apple-touch-icon.png' },
   manifest: '/manifest.webmanifest',

@@ -51,7 +51,7 @@ export default function AnalyticsPage() {
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = `wasify-analytics-${days}d.csv`
+    a.download = `leadnest-analytics-${days}d.csv`
     a.click()
     URL.revokeObjectURL(a.href)
   }

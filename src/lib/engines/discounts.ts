@@ -59,7 +59,7 @@ export async function generateDiscountCodeForContact(
   }
 
   const { data: contact } = await db.from('contacts').select('name, phone').eq('id', contactId).maybeSingle()
-  const code = buildCode(config.store_name ?? 'WASIFY', contact?.name ?? contact?.phone ?? '')
+  const code = buildCode(config.store_name ?? '', contact?.name ?? contact?.phone ?? '')
 
   const startsAt = new Date().toISOString()
   const endsAt = new Date(Date.now() + (discount.expiry_days ?? 7) * 86400_000).toISOString()

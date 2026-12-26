@@ -297,6 +297,30 @@ export const IconAlert = (p: P) => (
   </svg>
 )
 
+/**
+ * The app's own logo, tile included. The same drawing as public/icon.svg. The
+ * faint ring keeps the dark tile visible on the dark sidebar and login panel.
+ */
+export const LogoMark = ({ size = 32, style, ...rest }: P) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 64 64"
+    aria-hidden
+    {...rest}
+    style={{ flexShrink: 0, background: '#0B3D2A', borderRadius: '21.875%', boxShadow: '0 0 0 1px rgba(255,255,255,0.15)', ...style }}
+  >
+    <path
+      d="M11 28a21 21 0 0 0 42 0M22 28a10 10 0 0 0 20 0"
+      fill="none"
+      stroke="#FFFFFF"
+      strokeWidth={6.5}
+      strokeLinecap="round"
+    />
+    <circle cx="32" cy="18" r="6.5" fill="#6EE7A0" />
+  </svg>
+)
+
 export const IconWhatsApp = ({ size = 20, ...rest }: P) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" {...rest}>
     <path

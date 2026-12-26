@@ -1,4 +1,4 @@
-import { IconWhatsApp } from '@/components/icons'
+import { LogoMark } from '@/components/icons'
 import { APP_NAME } from '@/lib/brand'
 
 const HIGHLIGHTS = [
@@ -26,9 +26,7 @@ export function AuthShell({
         style={{ background: '#0B1F16' }}
       >
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-[10px]" style={{ background: 'var(--w-btn)' }}>
-            <IconWhatsApp size={20} style={{ color: '#fff' }} />
-          </div>
+          <LogoMark size={36} />
           <div
             className="text-[21px] font-extrabold tracking-[-0.02em] text-white"
             style={{ fontFamily: "'Manrope', sans-serif" }}
@@ -77,9 +75,7 @@ export function AuthShell({
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-[380px]">
           <div className="mb-7 flex items-center gap-2.5 lg:hidden">
-            <div className="flex h-8 w-8 items-center justify-center rounded-[9px]" style={{ background: 'var(--w-btn)' }}>
-              <IconWhatsApp size={18} style={{ color: '#fff' }} />
-            </div>
+            <LogoMark size={32} />
             <div className="text-[19px] font-extrabold" style={{ fontFamily: "'Manrope', sans-serif" }}>
               {APP_NAME}
             </div>

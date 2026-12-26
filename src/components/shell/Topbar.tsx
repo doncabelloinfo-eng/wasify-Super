@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabaseBrowser } from '@/lib/supabase/client'
-import { IconBell, IconChevronDown, IconMoon, IconSun, IconWhatsApp } from '@/components/icons'
+import { IconBell, IconChevronDown, IconMoon, IconSun, LogoMark } from '@/components/icons'
 import { HeaderSearch } from './HeaderSearch'
 import { initialsOf } from '@/lib/phone'
 import { alertsOffQuietly } from '@/lib/push-client'
@@ -119,12 +119,7 @@ export function Topbar({
     >
       {/* mobile: logo + screen dropdown */}
       <div data-r="mobileonly" className="hidden items-center gap-[9px]">
-        <span
-          className="flex h-7 w-7 min-w-7 items-center justify-center rounded-lg"
-          style={{ background: 'var(--w-btn)' }}
-        >
-          <IconWhatsApp size={16} style={{ color: '#fff' }} />
-        </span>
+        <LogoMark size={28} />
         <button
           onClick={onOpenMobileNav}
           className="flex cursor-pointer items-center gap-[7px] whitespace-nowrap rounded-lg border bg-transparent px-[11px] py-1.5 text-[13px] font-bold"
