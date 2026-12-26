@@ -365,7 +365,7 @@ function KeyTest() {
     setError('')
     setResults([])
     try {
-      const res = await fetch('/api/chatbot/test', { method: 'POST' })
+      const res = await fetch('/api/chatbot/key-test', { method: 'POST' })
       const json = await res.json().catch(() => null)
       if (!res.ok || !json) throw new Error(json?.error ?? 'The test did not finish. Try again.')
       setResults(json.results)
