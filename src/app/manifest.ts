@@ -1,5 +1,5 @@
 import type { MetadataRoute } from 'next'
-import { APP_NAME } from '@/lib/brand'
+import { APP_NAME, iconUrl } from '@/lib/brand'
 
 /**
  * What Chrome installs on the phone. It opens full screen with its own icon;
@@ -21,14 +21,14 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: '#0B1F16',
     theme_color: '#0B1F16',
     icons: [
-      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
-      { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      { src: iconUrl('icon-192.png'), sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: iconUrl('icon-512.png'), sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: iconUrl('icon-maskable-512.png'), sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
     shortcuts: [
-      { name: 'WhatsApp inbox', short_name: 'WhatsApp', url: '/inbox', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
-      { name: 'Email inbox', short_name: 'Email', url: '/inbox?ch=email', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
-      { name: 'B2B leads', short_name: 'Leads', url: '/leads', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+      { name: 'WhatsApp inbox', short_name: 'WhatsApp', url: '/inbox', icons: [{ src: iconUrl('icon-192.png'), sizes: '192x192' }] },
+      { name: 'Email inbox', short_name: 'Email', url: '/inbox?ch=email', icons: [{ src: iconUrl('icon-192.png'), sizes: '192x192' }] },
+      { name: 'B2B leads', short_name: 'Leads', url: '/leads', icons: [{ src: iconUrl('icon-192.png'), sizes: '192x192' }] },
     ],
   }
 }
