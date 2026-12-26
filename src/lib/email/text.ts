@@ -55,6 +55,8 @@ const QUOTE_STARTS = [
   // Long Gmail headers wrap onto a second line.
   /^\s*(El|On)\b[^\n]{4,200}\n[^\n]{0,200}\b(escribió|wrote)\s*:\s*$/im,
   /^\s*-{2,}\s*(Original Message|Mensaje original|Mensaje reenviado|Forwarded message)\s*-{2,}/im,
+  // Zoho: "---- On Sun, 27 Dec 2026 … wrote ----"
+  /^\s*-{2,}\s*(El|On|Am|Le|Il)\b[^\n]{4,250}(\n[^\n]{0,200})?(escribió|wrote|schrieb|a écrit|ha scritto)\s*:?\s*-{2,}\s*$/im,
   /^\s*_{10,}\s*$/m,
   /^\s*\*?(De|From)\s*:\*?\s.+\n\s*\*?(Enviado|Fecha|Sent|Date)( el)?\s*:/im,
   /^\s*>.*$/m,

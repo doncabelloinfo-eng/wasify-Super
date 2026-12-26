@@ -36,6 +36,8 @@ describe('what somebody wrote', () => {
     ['Sí, me interesa.\n\nDe: Don Cabello <ventas@b2b.example>\nEnviado: viernes, 26 de diciembre de 2026\nPara: Ana\nAsunto: Tu kit\n\nHola Ana'],
     ['Sí, me interesa.\n\n-----Mensaje original-----\nHola Ana'],
     ['Sí, me interesa.\n\nOn Fri, Dec 26, 2026 at 10:00 AM Don Cabello wrote:\n> Hola Ana'],
+    ['Sí, me interesa.\n\n\n ---- On Sun, 27 Dec 2026 02:16:31 +0500  ventas@b2b.example wrote ----\n\nHola Ana'],
+    ['Sí, me interesa.\n\n---- El dom, 27 dic 2026 02:16:31 +0100 Don Cabello\n<ventas@b2b.example> escribió ----\nHola Ana'],
   ])('drops the copy of our own email', (text) => {
     expect(newPartOf(text)).toBe('Sí, me interesa.')
   })
