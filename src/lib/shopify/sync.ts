@@ -278,6 +278,8 @@ export async function syncStore(
   const deadline = Date.now() + (opts.budgetMs ?? 45_000)
 
   const result: SyncResult = { orders: 0, checkouts: 0, products: 0, errors: [], partial: false }
+  // B2B only: consumer orders, carts and products stay in Shopify.
+  if ((config as any).consumer_import_enabled === false) return result
   const touchedContacts = new Set<string>()
 
   /* ----------------------------- products ----------------------------- */

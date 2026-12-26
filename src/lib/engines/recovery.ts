@@ -5,6 +5,7 @@ import { generateDiscountCodeForContact } from './discounts'
 import { matchesKeyword, normalize, type InboundCtx } from './types'
 import { findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
 import { extractShopifyPhone, phonesMatch } from '@/lib/phone'
+import { onContactOptedOut } from '@/lib/b2b/leads'
 
 /**
  * Abandoned-checkout recovery.
@@ -626,14 +627,12 @@ export function findStopKeyword(text: string, keywords?: string[] | null): strin
   return list.find((k) => matchesKeyword(cleaned, k)) ?? null
 }
 
-export async function handleRecoveryOptOut(ctx: InboundCtx): Promise<boolean> {
-  const { db, userId, contactId, text } = ctx
-  if (!text?.trim()) return false
-
-  const config = await getShopifyConfig(userId)
-  const matched = findStopKeyword(text, config?.recovery_stop_keywords)
-  if (!matched) return false
-
+/** Everything a "stop" means, whoever understood it: a keyword or the agent. */
+export async function optOutContact(
+  db: any,
+  userId: string,
+  { contactId, phone, keyword, quote }: { contactId: string; phone: string; keyword: string; quote: string }
+): Promise<void> {
   const now = new Date().toISOString()
 
   await db
@@ -660,10 +659,10 @@ export async function handleRecoveryOptOut(ctx: InboundCtx): Promise<boolean> {
   const { error: suppressError } = await db.from('suppression_list').upsert(
     {
       user_id: userId,
-      phone: ctx.phone,
+      phone,
       contact_id: contactId,
       reason: 'opt_out',
-      keyword: matched,
+      keyword,
       source: 'whatsapp',
       // A NEW stop wipes any earlier popup re-consent stamp — the freshest
       // signal wins, and it says stop.
@@ -678,17 +677,29 @@ export async function handleRecoveryOptOut(ctx: InboundCtx): Promise<boolean> {
     contact_id: contactId,
     event: 'opt_out',
     source: 'whatsapp STOP',
-    keyword: matched,
-    detail: `Customer sent "${text.slice(0, 60)}"`,
+    keyword,
+    detail: `Customer sent "${quote.slice(0, 60)}"`,
   })
 
   await logActivity(db, userId, {
     kind: 'system',
     title: 'Contact opted out of marketing',
-    detail: `sent "${matched}"`,
+    detail: `sent "${quote.slice(0, 60)}"`,
     contactId,
   })
 
+  await onContactOptedOut(db, userId, contactId)
+}
+
+export async function handleRecoveryOptOut(ctx: InboundCtx): Promise<boolean> {
+  const { db, userId, contactId, text } = ctx
+  if (!text?.trim()) return false
+
+  const config = await getShopifyConfig(userId)
+  const matched = findStopKeyword(text, config?.recovery_stop_keywords)
+  if (!matched) return false
+
+  await optOutContact(db, userId, { contactId, phone: ctx.phone, keyword: matched, quote: text })
   return true
 }
 

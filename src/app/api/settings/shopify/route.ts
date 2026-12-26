@@ -10,6 +10,7 @@ export const dynamic = 'force-dynamic'
  * access_token, store_domain or any other credential column.
  */
 const EDITABLE = [
+  'consumer_import_enabled',
   'cod_enabled', 'cod_gateways', 'cod_confirm_template', 'cod_confirm_var_map',
   'cod_reminder_count', 'cod_reminder1_hours', 'cod_reminder1_template', 'cod_reminder1_var_map',
   'cod_reminder2_hours', 'cod_reminder2_template', 'cod_reminder2_var_map',

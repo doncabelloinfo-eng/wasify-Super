@@ -31,6 +31,13 @@ type Check = {
 const MIGRATION_PROBES: Array<{ table: string; columns: string }> = [
   { table: 'shopify_checkouts', columns: 'abandoned_at, raw' },
   { table: 'checkout_recoveries', columns: 'send_attempts, conversation_id' },
+  { table: 'b2b_config', columns: 'page_id, retention_mode' },
+  { table: 'b2b_leads', columns: 'meta_lead_id, cleaned_at' },
+  { table: 'b2b_jobs', columns: 'kind, run_after' },
+  { table: 'ai_replies', columns: 'status, sent_body' },
+  { table: 'conversations', columns: 'ai_paused, ai_lock_until' },
+  { table: 'messages', columns: 'channel, received_at' },
+  { table: 'chatbot_config', columns: 'ai_mode, ai_enabled_at' },
 ]
 
 async function databaseStatus(): Promise<{ ok: boolean; message: string | null }> {

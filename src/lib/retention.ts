@@ -63,7 +63,7 @@ export async function pruneOldRows(
 }
 
 /**
- * The payload-first half for shopify_webhook_events: 24 hours after a
+ * The payload-first half for the two webhook logs: 24 hours after a
  * delivery is processed (or ignored), its payload — the heavy part — is
  * nulled while the log row itself lives on until the 7-day delete. Failed
  * deliveries KEEP their payload for the full week: it is the only evidence
@@ -72,15 +72,16 @@ export async function pruneOldRows(
 export async function nullProcessedWebhookPayloads(
   db: any,
   cutoffIso: string,
-  opts: { batch?: number; maxLoops?: number } = {}
+  opts: { batch?: number; maxLoops?: number; table?: 'shopify_webhook_events' | 'whatsapp_webhook_events' } = {}
 ): Promise<number> {
   const batch = opts.batch ?? 100
   const maxLoops = opts.maxLoops ?? 50
+  const table = opts.table ?? 'shopify_webhook_events'
   let cleared = 0
 
   for (let i = 0; i < maxLoops; i++) {
     const { data: rows, error } = await db
-      .from('shopify_webhook_events')
+      .from(table)
       .select('id')
       .lt('created_at', cutoffIso)
       .in('status', ['processed', 'ignored'])
@@ -91,7 +92,7 @@ export async function nullProcessedWebhookPayloads(
     if (!rows?.length) break
 
     const { error: updError } = await db
-      .from('shopify_webhook_events')
+      .from(table)
       .update({ payload: null })
       .in('id', rows.map((r: any) => r.id))
     if (updError) throw new Error(`payload-null update: ${updError.message}`)
@@ -101,4 +102,11 @@ export async function nullProcessedWebhookPayloads(
   }
 
   return cleared
+}
+
+/** What pruneOldRows would delete. Report mode shows this instead. */
+export async function countOldRows(db: any, table: string, cutoffIso: string): Promise<number> {
+  const { count, error } = await db.from(table).select('id', { count: 'exact', head: true }).lt('created_at', cutoffIso)
+  if (error) throw new Error(`${table} count: ${error.message}`)
+  return count ?? 0
 }

@@ -255,7 +255,9 @@ export function Toggle({
         disabled={disabled}
         onClick={() => !disabled && onChange(!checked)}
         className="relative h-[22px] w-[38px] shrink-0 rounded-full border-0 transition-colors"
-        style={{ background: checked ? '#16A34A' : 'var(--w-border)', cursor: disabled ? 'not-allowed' : 'pointer' }}
+        // minHeight: phones give every button 36px, which made this a circle. The
+        // whole label is the tap target anyway.
+        style={{ background: checked ? '#16A34A' : 'var(--w-border)', cursor: disabled ? 'not-allowed' : 'pointer', minHeight: 0 }}
       >
         <span
           className="absolute top-[3px] h-4 w-4 rounded-full bg-white transition-[left]"

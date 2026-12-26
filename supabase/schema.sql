@@ -1650,6 +1650,220 @@ create policy wa_media_delete on storage.objects
   for delete to authenticated
   using (bucket_id = 'wa-media' and (storage.foldername(name))[1] = auth.uid()::text);
 
+-- ============================================================================
+-- 17c  B2B DESK (Meta leads, AI agent, follow-up, cleanup)
+-- ============================================================================
+
+-- One row per tenant. Every switch starts OFF: connecting something must never
+-- be what starts messages going out.
+create table if not exists public.b2b_config (
+  id                     uuid primary key default gen_random_uuid(),
+  user_id                uuid not null unique references auth.users(id) on delete cascade,
+  -- UNIQUE for the same reason as phone_number_id: the lead webhook finds its
+  -- tenant by Page ID.
+  page_id                text unique,
+  page_name              text,
+  page_access_token      text,                          -- encrypted
+  verify_token           text,                          -- encrypted
+  dataset_id             text,
+  capi_access_token      text,                          -- encrypted
+  intake_enabled         boolean not null default false,
+  first_message_enabled  boolean not null default false,
+  followups_enabled      boolean not null default false,
+  shopify_sync_enabled   boolean not null default false,
+  capi_enabled           boolean not null default false,
+  alert_phone            text,
+  price_list_id          text,
+  last_polled_at         timestamptz,
+  last_error             text,
+  retention_mode         text not null default 'report' check (retention_mode in ('off','report','delete')),
+  retention_days         integer not null default 90 check (retention_days >= 30),
+  retention_report       jsonb,
+  storage_report         jsonb,
+  storage_level          integer not null default 0,
+  created_at             timestamptz not null default now(),
+  updated_at             timestamptz not null default now()
+);
+
+-- One row per form submission. The Meta lead ID outlives everything else here:
+-- cleanup blanks the personal details and keeps the row.
+create table if not exists public.b2b_leads (
+  id                     uuid primary key default gen_random_uuid(),
+  user_id                uuid not null references auth.users(id) on delete cascade,
+  contact_id             uuid references public.contacts(id) on delete set null,
+  deal_id                uuid references public.deals(id) on delete set null,
+  duplicate_of           uuid references public.b2b_leads(id) on delete set null,
+  source                 text not null default 'meta_form',   -- meta_form | whatsapp | manual
+  is_test                boolean not null default false,
+
+  meta_lead_id           text,
+  form_id                text,
+  form_name              text,
+  campaign_id            text,
+  campaign_name          text,
+  adset_id               text,
+  adset_name             text,
+  ad_id                  text,
+  ad_name                text,
+  submitted_at           timestamptz,
+  raw_answers            jsonb not null default '[]'::jsonb,
+  consent                boolean not null default false,
+
+  segment                text check (segment in ('SAL','TIE','DIS')),
+  business_type          text,
+  business_name          text,
+  postal_code            text,
+  link                   text,
+  provinces              text,
+  sales_points           text,
+  address                text,
+  tax_id                 text,
+  kit_products           jsonb not null default '[]'::jsonb,
+  zone_status            text not null default 'unknown' check (zone_status in ('unknown','free','taken')),
+
+  stage                  text not null default 'nuevo',
+  stage_at               timestamptz not null default now(),
+  verification           text not null default 'none' check (verification in ('none','requested','approved','rejected')),
+  verification_note      text,
+  verification_media     jsonb not null default '[]'::jsonb,
+  verified_at            timestamptz,
+  tracking_url           text,
+  closed_at              timestamptz,
+
+  shopify_customer_id    text,
+  shopify_synced_at      timestamptz,
+  shopify_company_id     text,
+  cleaned_at             timestamptz,
+  created_at             timestamptz not null default now(),
+  updated_at             timestamptz not null default now()
+);
+
+create unique index if not exists b2b_leads_meta_uidx
+  on public.b2b_leads(user_id, meta_lead_id) where meta_lead_id is not null;
+-- One OPEN lead per contact, so two submissions never start two sequences.
+create unique index if not exists b2b_leads_one_open_uidx
+  on public.b2b_leads(user_id, contact_id)
+  where contact_id is not null and closed_at is null and duplicate_of is null;
+create index if not exists b2b_leads_user_idx    on public.b2b_leads(user_id, created_at desc);
+create index if not exists b2b_leads_contact_idx on public.b2b_leads(contact_id);
+
+-- Everything that happens later or may need a retry. unique(lead_id, kind) is
+-- what makes each message and each event go out at most once.
+create table if not exists public.b2b_jobs (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  lead_id     uuid not null references public.b2b_leads(id) on delete cascade,
+  kind        text not null,
+  status      text not null default 'pending' check (status in ('held','pending','running','done','failed','cancelled')),
+  run_after   timestamptz not null default now(),
+  attempts    integer not null default 0,
+  last_error  text,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  unique (lead_id, kind)
+);
+create index if not exists b2b_jobs_due_idx on public.b2b_jobs(status, run_after);
+
+-- The live wholesale price list, copied so the agent reads prices, never
+-- remembers them. Written only by the price sync.
+create table if not exists public.b2b_products (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  variant_id  text not null,
+  title       text not null,
+  variant     text,
+  pvp         numeric(12,2),
+  tiers       jsonb not null default '[]'::jsonb,   -- [{ "min": 1, "price": 10 }, ...]
+  synced_at   timestamptz not null default now(),
+  unique (user_id, variant_id)
+);
+
+-- Every AI answer: drafts waiting for a person, and the log of what was sent.
+create table if not exists public.ai_replies (
+  id                 uuid primary key default gen_random_uuid(),
+  user_id            uuid not null references auth.users(id) on delete cascade,
+  conversation_id    uuid not null references public.conversations(id) on delete cascade,
+  contact_id         uuid references public.contacts(id) on delete cascade,
+  trigger_message_id uuid references public.messages(id) on delete set null,
+  sent_message_id    uuid references public.messages(id) on delete set null,
+  kind               text not null default 'reply',    -- reply | handoff
+  status             text not null default 'draft',    -- draft | sending | sent | discarded | superseded | failed
+  body               text,
+  sent_body          text,
+  model              text,
+  input_tokens       integer not null default 0,
+  output_tokens      integer not null default 0,
+  cached_tokens      integer not null default 0,
+  tools              jsonb not null default '[]'::jsonb,
+  error              text,
+  duration_ms        integer,
+  decided_at         timestamptz,
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now()
+);
+create index if not exists ai_replies_conv_idx on public.ai_replies(conversation_id, created_at desc);
+create index if not exists ai_replies_user_idx on public.ai_replies(user_id, created_at desc);
+
+alter table public.messages       add column if not exists channel text not null default 'whatsapp';
+-- Meta stamps whole seconds, so two quick messages tie on created_at.
+alter table public.messages       add column if not exists received_at timestamptz not null default now();
+alter table public.pipeline_stages add column if not exists stage_key text;
+
+alter table public.conversations  add column if not exists ai_paused boolean not null default false;
+alter table public.conversations  add column if not exists ai_lock_until timestamptz;
+
+alter table public.contacts       add column if not exists chat_summary text;
+alter table public.contacts       add column if not exists chat_summary_at timestamptz;
+
+alter table public.chatbot_config add column if not exists ai_mode text not null default 'draft';
+alter table public.chatbot_config add column if not exists ai_enabled_at timestamptz;
+
+alter table public.chatbot_handoffs add column if not exists summary text;
+alter table public.chatbot_handoffs add column if not exists suggested_reply text;
+alter table public.chatbot_handoffs add column if not exists second_alert_at timestamptz;
+alter table public.chatbot_handoffs add column if not exists resolved_at timestamptz;
+
+-- Off = Shopify orders, carts and products are neither stored nor synced. The
+-- store connection stays, because leads still become Shopify customers.
+alter table public.shopify_config add column if not exists consumer_import_enabled boolean not null default true;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['b2b_config','b2b_leads','b2b_jobs','b2b_products','ai_replies']
+  loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists tenant_all on public.%I', t);
+    execute format(
+      'create policy tenant_all on public.%I
+         for all to authenticated
+         using (auth.uid() = user_id)
+         with check (auth.uid() = user_id)', t);
+  end loop;
+  foreach t in array array['b2b_config','b2b_leads','b2b_jobs','ai_replies']
+  loop
+    execute format('drop trigger if exists trg_touch_%1$s on public.%1$I', t);
+    execute format(
+      'create trigger trg_touch_%1$s before update on public.%1$I
+         for each row execute function public.touch_updated_at()', t);
+  end loop;
+end $$;
+
+-- Database and file size for the 60% / 80% alerts. Server only.
+create or replace function public.storage_usage()
+returns jsonb
+language sql
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+    'db_bytes', pg_catalog.pg_database_size(pg_catalog.current_database()),
+    'file_bytes', coalesce((select sum((o.metadata->>'size')::bigint) from storage.objects o), 0)
+  );
+$$;
+revoke all on function public.storage_usage() from public, anon, authenticated;
+grant execute on function public.storage_usage() to service_role;
+
 -- audit_log is service-role only: RLS on, and no policy at all means
 -- authenticated clients can never read or write it.
 alter table public.audit_log enable row level security;
@@ -1663,7 +1877,7 @@ alter table public.audit_log enable row level security;
 do $$
 declare t text;
 begin
-  foreach t in array array['conversations','messages','notifications','activity_events','broadcasts']
+  foreach t in array array['conversations','messages','notifications','activity_events','broadcasts','ai_replies']
   loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);

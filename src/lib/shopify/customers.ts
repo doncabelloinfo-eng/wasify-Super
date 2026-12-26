@@ -23,7 +23,7 @@ import { bisTags } from '@/lib/flow/stock-alerts'
 export async function upsertShopifyCustomer(
   shop: string,
   person: { email?: string | null; phone: string; name?: string | null; tags: string[] }
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; id?: string; error?: string }> {
   try {
     const config = await configByStoreDomain(shop)
     if (!config) return { ok: false, error: `No connected store for ${shop}` }
@@ -126,7 +126,7 @@ export async function upsertShopifyCustomer(
       }
     }
 
-    return { ok: true }
+    return { ok: true, id: customerId! }
   } catch (e: any) {
     return { ok: false, error: String(e?.message ?? e) }
   }

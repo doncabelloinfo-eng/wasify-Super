@@ -8,6 +8,11 @@ import { upsertCheckoutFromWebhook, ensureCheckoutRecovery } from '@/lib/engines
 import { logActivity, notify } from '@/lib/contacts'
 import { COMPLIANCE_TOPICS } from '@/lib/shopify/webhooks'
 import { phonesMatch, sanitizePhone, extractShopifyPhone } from '@/lib/phone'
+import { removeFilesOf } from '@/lib/whatsapp/media'
+import { forgetLead } from '@/lib/b2b/cleanup'
+import { cancelJobs } from '@/lib/b2b/jobs'
+
+const CONSUMER_TOPICS = /^(orders|checkouts|carts|fulfillments|products|inventory_levels|customers)\//
 
 /** Tenant lookup that does not need a working token — GDPR topics only. */
 async function tenantByStoreDomain(db: any, domain: string): Promise<{ user_id: string } | null> {
@@ -58,6 +63,12 @@ export async function POST(request: Request) {
   // Resolving those by domain alone is what makes erasure actually happen.
   const isCompliance = (COMPLIANCE_TOPICS as readonly string[]).includes(topic)
   const config = isCompliance ? await tenantByStoreDomain(db, domain) : await configByStoreDomain(domain)
+
+  // B2B only: acknowledge and forget. Not even the log keeps the payload —
+  // it is a consumer's name, address and basket.
+  if (!isCompliance && (config as any)?.consumer_import_enabled === false && CONSUMER_TOPICS.test(topic)) {
+    return NextResponse.json({ received: true, skipped: 'consumer import is off' })
+  }
 
   // Log every delivery — the Integrations screen renders this table.
   const { data: logRow } = await db
@@ -243,6 +254,18 @@ async function handleTopic(db: any, config: any, topic: string, payload: any) {
       // They carry customer_name/email/phone, so they must go explicitly.
       await db.from('shopify_orders').delete().eq('user_id', userId).in('contact_id', list)
       await db.from('shopify_checkouts').delete().eq('user_id', userId).in('contact_id', list)
+
+      await removeFilesOf(db, list)
+
+      // A B2B lead outlives its contact (it only loses the link), so what it
+      // says about the person has to go here. The bare Meta lead ID stays.
+      const { data: leads } = await db.from('b2b_leads').select('id, deal_id, contact_id').eq('user_id', userId).in('contact_id', list)
+      for (const contactId of new Set<string>((leads ?? []).map((l: any) => l.contact_id))) {
+        const own = leads!.filter((l: any) => l.contact_id === contactId)
+        for (const l of own) await cancelJobs(db, l.id, 'personal data erased')
+        await forgetLead(db, userId, contactId, own)
+      }
+      await db.from('b2b_leads').update({ closed_at: new Date().toISOString() }).eq('user_id', userId).in('contact_id', list).is('closed_at', null)
 
       // Conversations, messages and the rest cascade from the contact.
       await db.from('contacts').delete().eq('user_id', userId).in('id', list)

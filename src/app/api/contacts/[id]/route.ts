@@ -1,4 +1,5 @@
 import { withAuth, jsonBody, notFound } from '@/lib/api'
+import { removeFilesOf } from '@/lib/whatsapp/media'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -115,6 +116,7 @@ export async function PATCH(request: Request, { params }: Params) {
 export async function DELETE(_request: Request, { params }: Params) {
   const { id } = await params
   return withAuth(async ({ supabase }) => {
+    await removeFilesOf(supabase, [id])
     const { error } = await supabase.from('contacts').delete().eq('id', id)
     if (error) throw new Error(error.message)
     return { ok: true }

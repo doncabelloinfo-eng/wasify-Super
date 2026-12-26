@@ -7,13 +7,15 @@ import { hmacHex } from '@/lib/crypto'
 import { sanitizePhone } from '@/lib/phone'
 import { bumpConversation, findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
 import { dispatchInbound } from '@/lib/engines/dispatch'
+import { onContactWrote } from '@/lib/b2b/leads'
 import type { InboundCtx, InboundMedia } from '@/lib/engines/types'
 import crypto from 'crypto'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-// A 50 MB file has to travel from Meta to storage before we answer.
-export const maxDuration = 60
+// A 50 MB file has to travel from Meta to storage before we answer, and the
+// AI agent keeps working after the response inside the same limit.
+export const maxDuration = 300
 
 /* ------------------------------------------------------------------ */
 /* GET — Meta's subscription handshake                                 */
@@ -383,7 +385,17 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
       media: inboundMedia,
     }
 
-    await dispatchInbound(ctx)
+    const outcome = await dispatchInbound(ctx)
+
+    // Any answer ends the timed reminders — except "stop", which has already
+    // ended everything and must not re-open the lead.
+    if (outcome !== 'opted_out') {
+      try {
+        await onContactWrote(db, userId, contact.id)
+      } catch (e) {
+        console.error('[wa-webhook] B2B lead not updated', e)
+      }
+    }
 
     await logActivity(db, userId, {
       kind: 'message',

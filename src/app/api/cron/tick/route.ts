@@ -7,6 +7,10 @@ import { runDueAutomations } from '@/lib/engines/automations'
 import { resumeDueFlowRuns } from '@/lib/engines/flows'
 import { sendDueBroadcasts } from '@/lib/engines/broadcasts'
 import { retryShopifyPushQueue } from '@/lib/shopify/push-queue'
+import { flagStuckJobs, runDueJobs } from '@/lib/b2b/jobs'
+import { pollMetaLeads } from '@/lib/b2b/leads'
+import { remindOpenHandoffs } from '@/lib/b2b/handoff'
+import { sweepUnanswered } from '@/lib/ai/agent'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -42,6 +46,12 @@ export async function GET(request: Request) {
     ['broadcasts', () => sendDueBroadcasts(db)],
     ['snooze', () => wakeSnoozedConversations(db)],
     ['shopify-push', () => retryShopifyPushQueue(db)],
+    ['meta-leads', () => pollMetaLeads(db)],
+    ['b2b-jobs', () => runDueJobs(db)],
+    ['b2b-stuck', () => flagStuckJobs(db)],
+    ['b2b-handoffs', () => remindOpenHandoffs(db)],
+    // Last, because one lost answer can take a minute.
+    ['ai-unanswered', () => sweepUnanswered(db)],
   ]
 
   for (const [name, run] of steps) {

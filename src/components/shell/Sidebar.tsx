@@ -5,12 +5,13 @@ import { usePathname } from 'next/navigation'
 import {
   IconAnalytics, IconBroadcasts, IconBell, IconCarts, IconCatalog, IconChatbot, IconChevronLeft, IconChevronRight,
   IconClock, IconContacts, IconDashboard, IconFlows, IconInbox, IconIntegrations, IconPipelines, IconPopup,
-  IconSegments, IconSettings, IconTemplates, IconWhatsApp,
+  IconSegments, IconSettings, IconStore, IconTemplates, IconWhatsApp,
 } from '@/components/icons'
 
 export const NAV_ITEMS = [
   { href: '/dashboard', label: 'Dashboard', Icon: IconDashboard },
   { href: '/inbox', label: 'Inbox', Icon: IconInbox, badgeKey: 'unread' as const },
+  { href: '/leads', label: 'B2B leads', Icon: IconStore },
   { href: '/contacts', label: 'Contacts', Icon: IconContacts },
   { href: '/segments', label: 'Segments', Icon: IconSegments },
   { href: '/broadcasts', label: 'Broadcasts', Icon: IconBroadcasts },

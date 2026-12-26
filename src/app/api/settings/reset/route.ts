@@ -11,7 +11,7 @@ export const maxDuration = 60
  *
  * Deliberately narrow. Deleted: contacts (and everything hanging off them),
  * conversations + messages, tags, templates, broadcasts with their reports,
- * import history, COD confirmations, recovery tracking, webhook event log,
+ * import history, B2B leads with their cards, COD confirmations, recovery tracking, webhook event log,
  * and the photos, voice notes and documents customers sent.
  * KEPT: Shopify data (orders/products/checkouts — the store didn't change),
  * flow/automation/chatbot definitions, segment definitions, custom-field
@@ -25,6 +25,8 @@ export const maxDuration = 60
 const WIPE_ORDER = [
   // Children before parents — most cascade anyway, but explicit order makes
   // a partial failure land in a sane, resumable state.
+  'ai_replies',
+  'b2b_leads',
   'messages',
   'conversations',
   'broadcast_recipients',
@@ -51,6 +53,12 @@ export async function POST(request: Request) {
     // Files first: once the messages are gone nothing points at them, and a
     // customer's photo would sit in storage with no way to find it.
     removed.files = await removeStoredFiles(supabase, userId)
+
+    // Cards on the board that only existed because of a lead.
+    const { data: cards } = await supabase.from('b2b_leads').select('deal_id').eq('user_id', userId).not('deal_id', 'is', null)
+    for (let i = 0; i < (cards?.length ?? 0); i += 100) {
+      await supabase.from('deals').delete().in('id', cards!.slice(i, i + 100).map((c) => c.deal_id))
+    }
 
     for (const table of WIPE_ORDER) {
       const { count, error } = await supabase

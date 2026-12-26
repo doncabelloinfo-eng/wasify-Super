@@ -1,4 +1,5 @@
-import { withAuth, jsonBody } from '@/lib/api'
+import { withAuth, jsonBody, badRequest } from '@/lib/api'
+import { agentConfigured, agentModel } from '@/lib/ai/agent'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -21,6 +22,7 @@ export async function GET() {
       rules: rules.data ?? [],
       faqs: faqs.data ?? [],
       handoffs: handoffs.data ?? [],
+      ai: { key: agentConfigured(), model: agentModel() },
     }
   })
 }
@@ -36,7 +38,17 @@ export async function PATCH(request: Request) {
       if (k in body) patch[k] = body[k]
     }
 
-    // ai_enabled stays server-controlled while the AI engine is parked.
+    if ('ai_mode' in body) {
+      if (!['draft', 'first_contact', 'full'].includes(body.ai_mode)) badRequest('Unknown AI mode')
+      patch.ai_mode = body.ai_mode
+    }
+    if ('ai_enabled' in body) {
+      if (body.ai_enabled && !agentConfigured()) badRequest('Add ANTHROPIC_API_KEY in Vercel and redeploy first')
+      patch.ai_enabled = !!body.ai_enabled
+      // Messages from before this moment are never answered on their own.
+      if (body.ai_enabled) patch.ai_enabled_at = new Date().toISOString()
+    }
+
     const { data, error } = await supabase
       .from('chatbot_config')
       .upsert({ user_id: userId, ...patch }, { onConflict: 'user_id' })

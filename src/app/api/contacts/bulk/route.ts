@@ -1,4 +1,5 @@
 import { withAuth, jsonBody, badRequest } from '@/lib/api'
+import { removeFilesOf } from '@/lib/whatsapp/media'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
       }
 
       case 'delete': {
+        await removeFilesOf(supabase, ids)
         await supabase.from('contacts').delete().in('id', ids)
         break
       }

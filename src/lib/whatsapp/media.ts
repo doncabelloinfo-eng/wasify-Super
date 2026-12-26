@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { graphFetch } from './graph'
-import { MEDIA_BUCKET, toMediaRef } from './media-ref'
+import { MEDIA_BUCKET, mediaPath, toMediaRef } from './media-ref'
 
 /** Supabase's per-file ceiling on the Free plan; the bucket enforces the same. */
 export const MAX_MEDIA_BYTES = 50 * 1024 * 1024
@@ -66,5 +66,26 @@ export async function saveInboundMedia(
     return { ok: true, ref: toMediaRef(path), mime, size: file.length }
   } catch (e: any) {
     return { ok: false, reason: `Could not save the file: ${e?.message ?? e}` }
+  }
+}
+
+/**
+ * Delete what these contacts sent. Call it before deleting the contacts:
+ * their messages go with them, and then nothing points at the files any more.
+ */
+export async function removeFilesOf(db: SupabaseClient | any, contactIds: string[]): Promise<void> {
+  for (let i = 0; i < contactIds.length; i += 50) {
+    const batch = contactIds.slice(i, i + 50)
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await db
+        .from('messages').select('media_url').in('contact_id', batch).like('media_url', `%${MEDIA_BUCKET}/%`).order('id').range(from, from + 999)
+      if (error) throw new Error(`stored files: ${error.message}`)
+      const paths = (data ?? []).map((m: any) => mediaPath(m.media_url)).filter(Boolean) as string[]
+      if (paths.length) {
+        const { error: refused } = await db.storage.from(MEDIA_BUCKET).remove(paths)
+        if (refused) throw new Error(`stored files: ${refused.message}`)
+      }
+      if ((data?.length ?? 0) < 1000) break
+    }
   }
 }

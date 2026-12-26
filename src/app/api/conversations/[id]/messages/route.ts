@@ -8,6 +8,7 @@ import {
 import { templateShape, paramMismatch, explainMetaError } from '@/lib/whatsapp/template-params'
 import { canSendFreeText } from '@/lib/window'
 import { bumpConversation } from '@/lib/contacts'
+import { personTookOver } from '@/lib/b2b/handoff'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -26,6 +27,7 @@ export async function GET(request: Request, { params }: Params) {
       .select('*')
       .eq('conversation_id', id)
       .order('created_at', { ascending: false })
+      .order('received_at', { ascending: false })
       .limit(limit)
 
     if (error) badRequest(error.message)
@@ -148,6 +150,7 @@ export async function POST(request: Request, { params }: Params) {
         .eq('id', pending.id)
 
       await bumpConversation(supabase, id, { text, at: now, inbound: false })
+      await personTookOver(supabase, userId, id, conv.contact_id)
 
       return { message: { ...pending, status: 'sent', message_id: result.wamid } }
     }
@@ -263,6 +266,7 @@ export async function POST(request: Request, { params }: Params) {
         .eq('id', pending.id)
 
       await bumpConversation(supabase, id, { text: preview, at: now, inbound: false })
+      await personTookOver(supabase, userId, id, conv.contact_id)
 
       // Usage counter keeps the Templates screen honest.
       const { data: tplRow } = await supabase

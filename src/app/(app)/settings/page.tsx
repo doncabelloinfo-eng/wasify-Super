@@ -461,8 +461,8 @@ function SettingsScreen() {
               />
               <div className="mb-3 text-[13px] leading-relaxed">
                 <b>Delete all messaging data.</b> Removes every contact, the whole inbox
-                (conversations and messages), all tags, synced templates, broadcasts with their
-                delivery reports, CSV import history, COD confirmations and cart-recovery tracking.
+                (conversations and messages), all B2B leads with their pipeline cards, all tags, synced
+                templates, broadcasts with their delivery reports, CSV import history, COD confirmations and cart-recovery tracking.
               </div>
               <div className="mb-4 rounded-lg px-3 py-2 text-[12.5px] leading-relaxed" style={{ background: 'var(--w-card2)' }}>
                 <b>Kept:</b> Shopify data (orders, products, checkouts), flows, automations, AI

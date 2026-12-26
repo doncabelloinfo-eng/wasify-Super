@@ -1,26 +1,32 @@
 import { sendWhatsApp } from '@/lib/whatsapp/send'
 import { canSendFreeText } from '@/lib/window'
+import { after } from 'next/server'
+import { runAgent } from '@/lib/ai/agent'
 import { matchesKeyword, normalize, recordOutbound, type InboundCtx } from './types'
 
 /**
- * Deterministic chatbot: keyword rules first, then FAQ matching.
+ * Who answers a message nothing else has claimed.
  *
- * The AI agent (LLM persona, intent classification, confidence-threshold
- * handoff) is deliberately NOT wired up yet — `chatbot_config.ai_enabled`
- * gates it and defaults to false, so no model is ever called. The columns and
- * the settings UI exist so turning it on later is a config change, not a
- * migration. Everything below works with zero API keys and zero per-message cost.
+ * AI on: the Claude agent takes every message, because it reads the whole
+ * chat first and a keyword rule cannot. The FAQs become part of what it knows.
+ * AI off: keyword rules, then FAQ matching — no API key, no cost per message.
  */
 
 /** Answers one inbound message, text or file. Returns true when it replied. */
 export type InboundAgent = (ctx: InboundCtx) => Promise<boolean>
 
-/** Placeholder until the Claude agent lands: it never replies. */
-const agentNotBuiltYet: InboundAgent = async () => false
+/**
+ * Meta wants its webhook answered in seconds and a good reply takes longer,
+ * so the agent works after the response has gone out.
+ */
+const agentInBackground: InboundAgent = async (ctx) => {
+  after(() => runAgent(ctx.db, { userId: ctx.userId, conversationId: ctx.conversationId, messageId: ctx.messageId ?? null }))
+  return true
+}
 
 export async function runChatbotForInbound(
   ctx: InboundCtx,
-  agent: InboundAgent = agentNotBuiltYet
+  agent: InboundAgent = agentInBackground
 ): Promise<boolean> {
   const { db, userId } = ctx
 
@@ -40,7 +46,7 @@ export async function runChatbotForInbound(
   // Never reply into a closed window — that would be a policy violation.
   const { data: conv } = await db
     .from('conversations')
-    .select('last_inbound_at, assigned_to')
+    .select('last_inbound_at, assigned_to, ai_paused')
     .eq('id', ctx.conversationId)
     .maybeSingle()
 
@@ -50,6 +56,9 @@ export async function runChatbotForInbound(
   if (conv?.assigned_to) return false
 
   if (config.business_hours_only && !(await isWithinBusinessHours(db, userId))) return false
+
+  /* ----------------------------- AI agent ---------------------------- */
+  if (config.ai_enabled) return conv?.ai_paused ? false : agent(ctx)
 
   /* ------------------------------ rules ------------------------------ */
   if (hasText && config.rules_enabled) {
@@ -97,8 +106,7 @@ export async function runChatbotForInbound(
     }
   }
 
-  /* ----------------------------- AI agent ---------------------------- */
-  return config.ai_enabled ? agent(ctx) : false
+  return false
 }
 
 function ruleMatches(rule: any, text: string): boolean {

@@ -5,7 +5,7 @@ import {
   Button, Card, CardTitle, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
   Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, num, relTime, useToast,
 } from '@/components/ui'
-import { IconChatbot, IconPlus, IconSend, IconTrash } from '@/components/icons'
+import { IconPlus, IconSend, IconTrash } from '@/components/icons'
 
 export default function ChatbotPage() {
   return (
@@ -46,7 +46,7 @@ function ChatbotScreen() {
       body: JSON.stringify(patch),
     })
     if (!res.ok) {
-      toast('Could not save', 'red')
+      toast((await res.json().catch(() => null))?.error ?? 'Could not save', 'red')
       load()
     }
   }
@@ -260,35 +260,45 @@ function ChatbotScreen() {
             )}
           </Card>
 
-          {/* AI agent — parked */}
+          {/* AI agent */}
           <Card>
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <div className="text-[14.5px] font-semibold">AI agent</div>
-                  <Pill tone="amber">Coming soon</Pill>
-                </div>
-                <div className="mt-1 max-w-2xl text-[12.5px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
-                  Persona, tone, intent classification, a confidence threshold and automatic handoff to a human
-                  are designed and the database is ready — but the LLM is deliberately switched off, so no model
-                  is called and there is no per-message cost. Everything above works today without it.
-                </div>
+            <CardTitle
+              title="AI agent"
+              sub={`Reads the whole chat before every reply. Model: ${data.ai.model}`}
+              right={!data.ai.key ? <Pill tone="amber">Key missing</Pill> : config?.ai_enabled ? <Pill tone="green">On</Pill> : <Pill>Off</Pill>}
+            />
+            {!data.ai.key && (
+              <div className="mb-3 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
+                Add ANTHROPIC_API_KEY in Vercel and redeploy to switch it on.
               </div>
-              <IconChatbot size={30} style={{ color: 'var(--w-muted)', flexShrink: 0 }} />
-            </div>
-
-            <div className="mt-4 grid gap-3 opacity-60" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
-              <Input label="Persona" value={config?.ai_persona ?? ''} disabled placeholder="Friendly shop assistant" />
-              <Select label="Tone" value={config?.ai_tone ?? 'warm'} disabled>
-                <option value="warm">Warm &amp; concise</option>
-                <option value="formal">Formal</option>
-                <option value="playful">Playful</option>
+            )}
+            <div className="flex flex-wrap items-end gap-6">
+              <Toggle
+                checked={config?.ai_enabled ?? false}
+                disabled={!data.ai.key && !config?.ai_enabled}
+                onChange={(v) => patchConfig({ ai_enabled: v })}
+                label="Answer with AI"
+                sub="Takes over from the rules and FAQ matching above. It uses the FAQs as knowledge"
+              />
+              <Select
+                className="w-[330px]"
+                label="How much it may do"
+                value={config?.ai_mode ?? 'draft'}
+                onChange={(e) => patchConfig({ ai_mode: e.target.value })}
+              >
+                <option value="draft">Write drafts, I send every reply</option>
+                <option value="first_contact">Answer new leads, drafts after verification</option>
+                <option value="full">Answer every chat</option>
               </Select>
-              <Input
-                label="Confidence threshold"
-                value={`${config?.ai_confidence_threshold ?? 70}%`}
-                disabled
-                hint="Below this, hand off to a human"
+            </div>
+            <div className="mt-4">
+              <Textarea
+                label="Extra instructions"
+                rows={3}
+                defaultValue={config?.ai_persona ?? ''}
+                placeholder="For example: this week kits leave on Thursday."
+                hint="Saved when you click outside the box. The offer, the limits and the handover rules are fixed and cannot be changed from here."
+                onBlur={(e) => e.target.value !== (config?.ai_persona ?? '') && patchConfig({ ai_persona: e.target.value })}
               />
             </div>
 

@@ -1,0 +1,143 @@
+import { withAuth, jsonBody, badRequest, notFound } from '@/lib/api'
+import { createServiceClient } from '@/lib/supabase/server'
+import { isStageKey, messageFor, messageVars, renderMessage, SEGMENT_LABEL, type Segment } from '@/lib/b2b/facts'
+import { spanishPostalCode } from '@/lib/b2b/form'
+import { runJob } from '@/lib/b2b/jobs'
+import { refreshZone, setSegment } from '@/lib/b2b/leads'
+import { createLeadCompany, syncLeadCustomer } from '@/lib/b2b/shopify'
+import { moveLead } from '@/lib/b2b/stages'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+type Params = { params: Promise<{ id: string }> }
+
+async function detail(supabase: any, id: string) {
+  const { data: lead } = await supabase
+    .from('b2b_leads').select('*, contacts:contact_id (id, name, phone, email, opt_in_status, chat_summary)').eq('id', id).maybeSingle()
+  if (!lead) notFound('Lead not found')
+  const [jobs, conversation, media] = await Promise.all([
+    supabase.from('b2b_jobs').select('id, kind, status, run_after, last_error, updated_at').eq('lead_id', id).order('created_at'),
+    lead.contact_id ? supabase.from('conversations').select('id').eq('contact_id', lead.contact_id).maybeSingle() : { data: null },
+    lead.verification_media?.length
+      ? supabase.from('messages').select('id, media_url, content_type').in('media_url', lead.verification_media)
+      : { data: [] },
+  ])
+  return {
+    lead,
+    conversation_id: conversation.data?.id ?? null,
+    media: media.data ?? [],
+    jobs: (jobs.data ?? []).map((j: any) => {
+      const def = messageFor(j.kind, lead.segment)
+      return { ...j, text: def ? renderMessage(def.body, messageVars(def, lead, lead.contacts?.name)) : null }
+    }),
+  }
+}
+
+export async function GET(_request: Request, { params }: Params) {
+  const { id } = await params
+  return withAuth(({ supabase }) => detail(supabase, id))
+}
+
+const TEXT_FIELDS = ['business_name', 'link', 'provinces', 'sales_points', 'address', 'tax_id', 'verification_note']
+
+/** Correct the details of a lead by hand. */
+export async function PATCH(request: Request, { params }: Params) {
+  const { id } = await params
+  return withAuth(async ({ supabase }) => {
+    const body = await jsonBody<any>(request)
+    const { data: lead } = await supabase.from('b2b_leads').select('*').eq('id', id).maybeSingle()
+    if (!lead) notFound('Lead not found')
+
+    const patch: Record<string, unknown> = {}
+    for (const k of TEXT_FIELDS) if (k in body) patch[k] = String(body[k] ?? '').trim() || null
+    if ('postal_code' in body) {
+      const cp = body.postal_code ? spanishPostalCode(String(body.postal_code)) : null
+      if (body.postal_code && !cp) badRequest('That is not a Spanish postal code')
+      patch.postal_code = cp
+    }
+    if ('tracking_url' in body) {
+      const url = String(body.tracking_url ?? '').trim()
+      if (url && !/^https:\/\/\S+$/.test(url)) badRequest('Paste the full tracking link, starting with https://')
+      patch.tracking_url = url || null
+    }
+    if ('kit_products' in body) {
+      if (!Array.isArray(body.kit_products)) badRequest('Kit products must be a list')
+      patch.kit_products = body.kit_products.map((p: unknown) => String(p).trim()).filter(Boolean).slice(0, 5)
+    }
+    if (Object.keys(patch).length) {
+      const { error } = await supabase.from('b2b_leads').update(patch).eq('id', id)
+      if (error) badRequest(error.message)
+      Object.assign(lead, patch)
+    }
+    if (body.segment) {
+      if (!(body.segment in SEGMENT_LABEL)) badRequest('Unknown type of business')
+      if (body.segment !== lead.segment) await setSegment(supabase, lead, body.segment as Segment)
+    }
+    if (patch.postal_code) await refreshZone(supabase, lead)
+    return detail(supabase, id)
+  })
+}
+
+/** The buttons: everything here is a decision only a person takes. */
+export async function POST(request: Request, { params }: Params) {
+  const { id } = await params
+  return withAuth(async ({ supabase, userId }) => {
+    const body = await jsonBody<{ action: string; stage?: string; job_id?: string; tracking_url?: string }>(request)
+    const { data: lead } = await supabase.from('b2b_leads').select('*').eq('id', id).maybeSingle()
+    if (!lead) notFound('Lead not found')
+    // Queue and Shopify work run with the server's own access, scoped by
+    // the row RLS has just let this user read.
+    const db = createServiceClient()
+    let message: string | undefined
+
+    switch (body.action) {
+      case 'move': {
+        if (!isStageKey(body.stage)) badRequest('Unknown stage')
+        if (body.stage === 'kit_enviado') {
+          if (!lead.verified_at) badRequest('Verify the business first — a kit never goes out before that')
+          const url = String(body.tracking_url ?? lead.tracking_url ?? '').trim()
+          if (!/^https:\/\/\S+$/.test(url)) badRequest('Paste the tracking link of the kit first')
+          if (url !== lead.tracking_url) await db.from('b2b_leads').update({ tracking_url: url }).eq('id', id)
+          lead.tracking_url = url
+        }
+        await moveLead(db, userId, lead, body.stage as any)
+        break
+      }
+      case 'send': {
+        const { data: job } = await db.from('b2b_jobs').select('*').eq('id', body.job_id ?? '').eq('lead_id', id).maybeSingle()
+        if (!job) notFound('That message no longer exists')
+        // Back to pending first: runJob only takes pending rows, so a double
+        // click finds nothing the second time.
+        const { data: ready } = await db.from('b2b_jobs')
+          .update({ status: 'pending', run_after: new Date().toISOString() })
+          .eq('id', job.id).in('status', ['held', 'pending', 'failed']).select('*')
+        if (!ready?.length) badRequest('That message was already sent or cancelled')
+        const outcome = await runJob(db, ready[0])
+        if (outcome?.result === 'cancel') badRequest(`Not sent: ${outcome.reason}`)
+        if (outcome?.result === 'retry' || outcome?.result === 'fail') badRequest(`Not sent: ${outcome.error}`)
+        if (outcome?.result === 'later') message = 'It is outside 09:00–20:00 in Spain. It goes out in the morning.'
+        break
+      }
+      case 'zone':
+        await refreshZone(db, lead)
+        break
+      case 'shopify': {
+        const res = await syncLeadCustomer(db, lead)
+        if (res.result === 'cancel') badRequest(`Not saved: ${res.reason}`)
+        if (res.result === 'retry' || res.result === 'fail') badRequest(`Not saved: ${res.error}`)
+        break
+      }
+      case 'company': {
+        const res = await createLeadCompany(db, lead)
+        if (!res.ok) badRequest(res.error)
+        message = res.warning ?? 'Company created. Approve it in Shopify when you are ready.'
+        break
+      }
+      default:
+        badRequest('Unknown action')
+    }
+    return { ...(await detail(supabase, id)), ...(message ? { message } : {}) }
+  })
+}

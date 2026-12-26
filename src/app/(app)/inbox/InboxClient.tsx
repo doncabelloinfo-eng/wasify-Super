@@ -10,6 +10,7 @@ import {
   IconChevronLeft, IconPaperclip, IconPlus, IconSearch, IconSend, IconSmile, IconTemplates,
 } from '@/components/icons'
 import type { Agent, MessageTemplate } from '@/lib/types'
+import { AiBar } from './AiBar'
 
 const FILTERS = ['All', 'Unassigned', 'Mine', 'Open', 'Pending', 'Closed'] as const
 type Filter = (typeof FILTERS)[number]
@@ -135,6 +136,16 @@ export function InboxClient({
     },
     [compact, loadThread]
   )
+
+  // Alerts link straight to a chat: /inbox?c=<conversation>
+  const linked = useRef(false)
+  useEffect(() => {
+    if (linked.current || !convs) return
+    linked.current = true
+    const id = new URLSearchParams(window.location.search).get('c')
+    if (id && convs.some((c) => c.id === id)) openConversation(id)
+    else if (id) toast('That chat is not in the list any more', 'red')
+  }, [convs, openConversation, toast])
 
   /* ------------------------------ realtime ---------------------------- */
 
@@ -682,6 +693,20 @@ export function InboxClient({
                     ))}
                   </div>
                 )}
+
+                <AiBar
+                  conversationId={active.id}
+                  refreshKey={messages.length}
+                  onUse={(text) => {
+                    setMode('reply')
+                    setDraft(text)
+                  }}
+                  onSent={() => {
+                    loadThread(active.id)
+                    loadConversations()
+                  }}
+                  onToast={toast}
+                />
 
                 <div className="mb-2 flex items-center gap-1.5">
                   <button

@@ -10,6 +10,7 @@ const PUBLIC_PAGES = ['/login', '/signup', '/auth/callback', '/forgot-password',
  */
 const PUBLIC_APIS = [
   '/api/whatsapp/webhook',
+  '/api/meta/webhook',
   '/api/shopify/webhook',
   '/api/shopify/connect',
   '/api/shopify/callback',
