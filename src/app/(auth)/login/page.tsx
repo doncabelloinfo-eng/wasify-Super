@@ -46,11 +46,6 @@ function LoginForm() {
     <AuthShell
       title="Welcome back"
       subtitle={`Sign in to ${APP_NAME}`}
-      footer={
-        <>
-          Don&apos;t have an account? <Link href="/signup">Create one</Link>
-        </>
-      }
     >
       <form onSubmit={onSubmit} className="flex flex-col gap-3.5">
         <Input
