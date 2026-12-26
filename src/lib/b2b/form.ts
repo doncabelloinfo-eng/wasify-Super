@@ -114,7 +114,7 @@ export function parseMetaLead(lead: MetaLead, boxes: ConsentBox[] = []): ParsedL
   const link = pick(/instagram|google maps/, /^web|website|web de/)
 
   return {
-    name: pick(/^full name$|nombre completo/, /^first name$/),
+    name: pick(/^full name$|nombre completo|nombre y apellido/, /^first name$|^nombre$/),
     phone: spanishPhone(pick(/whatsapp/, /phone|telefono/)),
     email: pick(/work email/, /email|correo/)?.toLowerCase() ?? null,
     businessType,

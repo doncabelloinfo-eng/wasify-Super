@@ -226,6 +226,30 @@ describe('Meta form', () => {
     expect(boxUse('Quiero la newsletter', false)).toBeNull()
   })
 
+  // The box keys are the ones Meta gave for the real form on 26 December. The
+  // names of its own fields follow the Spanish labels people see in it.
+  it('reads the real form with its Spanish field names and box keys', () => {
+    const contact = 'acepto_la_política_de_privacidad_y_que_don_cabello_me_contacte_por_whatsapp_y_email_sobre_mi_solicitud_profesional.'
+    const calls = 'acepto_que_don_cabello_me_llame_por_teléfono,_también_con_un_asistente_de_voz_con_ia,_sobre_mi_solicitud_profesional.'
+    const known: ConsentBox[] = [
+      { key: contact, text: 'Acepto la política de privacidad y que Don Cabello me contacte por WhatsApp y email sobre mi solicitud profesional.', required: true, use: 'contact' },
+      { key: calls, text: 'Acepto que Don Cabello me llame por teléfono, también con un asistente de voz con IA, sobre mi solicitud profesional.', required: false, use: 'call' },
+    ]
+    expect(known.map((b) => boxUse(b.text, b.required))).toEqual(['contact', 'call'])
+    const fields = {
+      [type]: 'Barbería', nombre_del_negocio: 'Casa Ana', código_postal_del_negocio: '28013',
+      correo_electrónico: 'ana@example.com', nombre_y_apellidos: 'Ana Ruiz', número_de_teléfono: '+34612345678',
+    }
+    const said = (tick: string) => ({ custom_disclaimer_responses: [{ checkbox_key: contact, is_checked: '1' }, { checkbox_key: calls, is_checked: tick }] })
+    expect(parseMetaLead(lead(fields, said('1')), known)).toMatchObject({
+      name: 'Ana Ruiz', businessName: 'Casa Ana', phone: '34612345678', email: 'ana@example.com', postalCode: '28013', segment: 'SAL', consent: true, callConsent: true,
+    })
+    expect(parseMetaLead(lead(fields, said('')), known)).toMatchObject({ consent: true, callConsent: false })
+    expect(rehearseForm(Object.keys(fields).map((key) => ({ key }))).missing).not.toContain('full name')
+    // Without a person's name, the name of the business must not take its place.
+    expect(parseMetaLead(lead({ nombre_del_negocio: 'Casa Ana' })).name).toBeNull()
+  })
+
   it('rehearses a form before it is used', () => {
     const option = (value: string) => ({ value, key: value.toLowerCase().replace(/ /g, '_') })
     const questions = [
