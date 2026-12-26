@@ -83,6 +83,13 @@ describe('what the agent is told', () => {
     for (const kind of ['W1', 'W2', 'M9']) expect(messageFor(kind, 'DIS')!.body).not.toMatch(/kit/i)
   })
 
+  it('ties the kit to an order for shops only, and never speaks of a check', () => {
+    for (const kind of ['M1', 'M4', 'M9']) expect(messageFor(kind, 'TIE')!.body, kind).toMatch(/kit (va incluido con el primer pedido|gratis de 5 productos va incluido)/)
+    for (const kind of ['M1', 'M2', 'M4']) expect(messageFor(kind, 'SAL')!.body, kind).not.toMatch(/pedido/i)
+    for (const def of Object.values(MESSAGES)) expect(def.subject + def.body).not.toMatch(/verific|revis/i)
+    expect(systemPrompt()).toContain('Tiendas: el kit va incluido con su primer pedido')
+  })
+
   it('shows who wrote what, including the team and the templates', () => {
     expect(transcriptLine(msg({ sender_type: 'agent', content: 'Te llamo mañana' }))).toContain('Persona del equipo: Te llamo mañana')
     expect(transcriptLine(msg({ sender_type: 'bot', content: 'Hola', template_name: 'b2b_m1_bienvenida' }))).toContain('Plantilla automática: Hola')

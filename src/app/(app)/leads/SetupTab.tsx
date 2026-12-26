@@ -138,7 +138,7 @@ export function SetupTab() {
         {c.last_error && <div className="mt-3 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>Last problem: {c.last_error}</div>}
         <div className="mt-4 flex flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--w-border)' }}>
           {toggle('intake_enabled', 'Receive leads', 'Save new leads from the chosen form. Other forms of the Page are left alone', !c.page_name ? 'First choose the Page in Integrations' : !c.lead_form_id && 'First choose the form above')}
-          {toggle('first_message_enabled', 'Send the first message by itself', 'Within a minute of the form. Off: it waits in the lead for you to press Send', statusOf(MESSAGES.M1.template) !== 'APPROVED' && 'Meta has to approve the welcome template first')}
+          {toggle('first_message_enabled', 'Send the first message by itself', 'Within a minute of the form. Off: it waits in the lead for you to press Send', [MESSAGES.M1, MESSAGES.M1_TIE, MESSAGES.W1].some((m) => statusOf(m.template) !== 'APPROVED') && 'Meta has to approve the three welcome templates first')}
           {toggle('followups_enabled', 'Send the follow-ups by themselves', 'Reminders after 24 hours and 3 days, kit and first-order messages, 09:00 to 20:00', !approved && 'Meta has to approve the templates first')}
         </div>
       </Part>

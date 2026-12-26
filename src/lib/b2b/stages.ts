@@ -143,14 +143,17 @@ export async function accountApproved(db: any, userId: string, lead: any): Promi
   lead.account_active_at = now
 
   // Nobody approves a company they have not checked, so this is the check too.
-  if (!lead.verified_at) await moveLead(db, userId, lead, 'verificado')
-  await cancelJobs(db, lead.id, 'account already open', { kinds: ['M7'] })
+  // A shop orders right away, so M9 says it all and M4 would only repeat it.
+  const shop = lead.segment === 'TIE'
+  if (!lead.verified_at) await moveLead(db, userId, lead, 'verificado', { silent: shop })
+  await cancelJobs(db, lead.id, 'account already open', { kinds: shop ? ['M4', 'M7'] : ['M7'] })
 
   const config = await getB2bConfig(db, userId)
   // Before the kit has arrived the next message is about the kit, and M9
-  // follows a week after it. Distributors get no kit.
+  // follows a week after it. Distributors get no kit, and a shop gets it
+  // inside its first order: neither has a parcel to wait for.
   const kitDone = lead.stage === 'kit_recibido' || lead.stage === 'cuenta'
-  if (kitDone || (lead.segment === 'DIS' && stageIndex(lead.stage) < stageIndex('primer_pedido'))) {
+  if (kitDone || ((shop || lead.segment === 'DIS') && stageIndex(lead.stage) < stageIndex('primer_pedido'))) {
     await enqueueJob(db, lead, 'M9', { held: !config.followups_enabled })
     await moveLead(db, userId, lead, 'cuenta')
   }

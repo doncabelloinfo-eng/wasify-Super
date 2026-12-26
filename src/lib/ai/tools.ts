@@ -254,5 +254,5 @@ async function requestVerification(state: ToolState, input: Record<string, unkno
   if (error) return { error: 'no se ha podido guardar; pasa el chat a una persona' }
   Object.assign(lead, { verification: 'requested', verification_note: note, verification_media: media })
   await notify(db, state.userId, 'warning', `Verification waiting: ${lead.business_name || state.contact.name || (state.contact.phone ? `+${state.contact.phone}` : state.contact.email)}. ${note}`, `/leads?id=${lead.id}`)
-  return { ok: true, note: 'enviado; lo revisa una persona' }
+  return { ok: true, note: 'enviado al equipo; no lo comentes y sigue con lo que falte' }
 }

@@ -151,7 +151,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
               <Select className="w-[210px]" aria-label="Stage" value={lead.stage} disabled={!!busy} onChange={(e) => startMove(e.target.value as StageKey)}>
                 {STAGES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </Select>
-              {lead.segment !== 'DIS' && lead.verified_at && stageIndex(lead.stage) < stageIndex('kit_enviado') && (
+              {lead.segment !== 'DIS' && lead.segment !== 'TIE' && lead.verified_at && stageIndex(lead.stage) < stageIndex('kit_enviado') && (
                 <Button variant="primary" disabled={!!busy} onClick={() => startMove('kit_enviado')}>Kit sent…</Button>
               )}
             </div>
@@ -211,7 +211,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
               )}
             </div>
             {form.segment !== 'DIS' && <label className="mt-3 block">
-              <span className="mb-1.5 block text-[12.5px] font-medium">Kit products, one per line (up to {OFFER.kitItems})</span>
+              <span className="mb-1.5 block text-[12.5px] font-medium">Kit products, one per line (up to {OFFER.kitItems}){form.segment === 'TIE' && '. For a shop they go inside the first order'}</span>
               <textarea rows={3} lang="es" spellCheck={false} value={kit} onChange={(e) => setKit(e.target.value)} className="w-full resize-y rounded-lg border px-3 py-2 text-[13px] outline-none" style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }} />
             </label>}
             <div className="mt-2.5 flex flex-wrap gap-2">

@@ -22,6 +22,15 @@ describe('the messages a stage change sends', () => {
     expect(kinds({ segment: 'SAL', shopify_company_id: 'gid://1' }, 'kit_recibido')).toEqual(['M6'])
     expect(kinds({ segment: 'SAL', account_active_at: '2026-12-01' }, 'kit_recibido')).toEqual(['M6', 'M9'])
   })
+  it('gives a shop its kit inside the first order, so asks its opinion after it', () => {
+    expect(kinds({ segment: 'TIE' }, 'verificado')).toEqual(['M4'])
+    expect(kinds({ segment: 'TIE' }, 'primer_pedido')).toEqual(['M8', 'M6'])
+    expect(kinds({ segment: 'TIE' }, 'kit_recibido')).toEqual(['M6'])
+    expect(kinds({ segment: 'SAL' }, 'primer_pedido')).toEqual(['M8'])
+  })
+  it('promises no kit before the type of business is known', () => {
+    expect(kinds({ segment: null }, 'verificado')).toEqual([])
+  })
   it('sends nothing for a stage without a message', () => {
     expect(kinds({ segment: 'SAL' }, 'no_cualificado')).toEqual([])
   })

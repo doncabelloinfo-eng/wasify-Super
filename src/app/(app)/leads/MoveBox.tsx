@@ -43,7 +43,7 @@ export function MoveBox({ leadId, to, data: given, onClose, onMoved }: {
   const closing = CLOSED_STAGES.includes(to)
   const link = trackingLink(tracking)
   const needsKit = to === 'kit_enviado'
-  const blocked = !needsKit || !lead ? '' : lead.segment === 'DIS' ? 'Distributors get no kit.' : !lead.verified_at ? 'Verify the business first. A kit never goes out before that.' : ''
+  const blocked = !needsKit || !lead ? '' : lead.segment === 'DIS' ? 'Distributors get no kit.' : lead.segment === 'TIE' ? 'A shop gets the kit inside its first order, never as a parcel of its own.' : !lead.verified_at ? 'Verify the business first. A kit never goes out before that.' : ''
 
   const silentAnyway = lead?.is_test ? 'This is a test lead: nobody is messaged.' : contact?.opt_in_status === 'opted_out' ? 'They said STOP, so nothing is sent.'
     : lead?.source === 'meta_form' && !lead.consent ? 'The form gave no permission for WhatsApp and email. Nothing is sent unless they write to you first.' : ''

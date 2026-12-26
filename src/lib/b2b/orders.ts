@@ -69,7 +69,8 @@ export async function handleB2bOrder(db: any, userId: string, order: any): Promi
     await db.from('deals').update({ value }).eq('id', lead.deal_id).eq('user_id', userId)
   }
   const who = lead.business_name || 'A B2B lead'
-  await notify(db, userId, 'success', `${who} ${orders.length === 1 ? 'placed their first order' : `ordered again (${orders.length} orders)`}: ${total.toFixed(2)} ${order.currency ?? 'EUR'}`, `/leads?id=${lead.id}`)
+  const kit = lead.segment === 'TIE' && orders.length === 1 ? `. Put their free kit in this parcel${lead.kit_products?.length ? `: ${lead.kit_products.join(', ')}` : ''}` : ''
+  await notify(db, userId, 'success', `${who} ${orders.length === 1 ? 'placed their first order' : `ordered again (${orders.length} orders)`}: ${total.toFixed(2)} ${order.currency ?? 'EUR'}${kit}`, `/leads?id=${lead.id}`)
 
   const to = orders.length >= 2 ? 'activo' : 'primer_pedido'
   if (lead.closed_at || stageIndex(lead.stage) < stageIndex(to)) await moveLead(db, userId, lead, to)

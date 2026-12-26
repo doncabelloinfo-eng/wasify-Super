@@ -104,42 +104,62 @@ export type MessageDef = {
 /**
  * Meta refuses a body that starts or ends with a variable, which is the only
  * reason M5 carries a closing sentence the draft script did not have.
+ *
+ * The free kit: a salon gets it without an order, a shop gets it inside its
+ * first order, a distributor gets none. No text tells anybody that they are
+ * being checked.
  */
 export const MESSAGES: Record<string, MessageDef> = {
   M1: {
     subject: 'Tu solicitud del kit gratis de Don Cabello',
     template: 'b2b_m1_bienvenida',
     category: 'UTILITY',
-    body: 'Hola {{1}}, soy el asistente virtual de Don Cabello. Hemos recibido tu solicitud del kit gratis para {{2}}. Para verificarlo, ¿nos envías una foto del local o tu ficha de Google Maps?',
+    body: 'Hola {{1}}, soy el asistente virtual de Don Cabello. Hemos recibido tu solicitud del kit gratis para {{2}}. Para prepararlo, ¿nos envías una foto del local o tu ficha de Google Maps?',
     vars: ['name', 'business'],
     samples: ['María', 'Peluquería María'],
+  },
+  M1_TIE: {
+    subject: 'Tu solicitud del kit gratis de Don Cabello',
+    template: 'b2b_m1_bienvenida_tienda',
+    category: 'UTILITY',
+    body: 'Hola {{1}}, soy el asistente virtual de Don Cabello. Hemos recibido tu solicitud del kit gratis para {{2}}. En las tiendas, el kit va incluido con el primer pedido. ¿Nos envías una foto de la tienda o tu ficha de Google Maps para prepararlo?',
+    vars: ['name', 'business'],
+    samples: ['Ana', 'Tienda Ana'],
   },
   M2: {
     subject: 'Tu kit gratis sigue pendiente',
     template: 'b2b_m2_recordatorio',
     category: 'UTILITY',
-    body: 'Hola {{1}}, tu kit gratis de 5 productos sigue pendiente de verificación. Con una foto de tu negocio lo dejamos listo.',
-    vars: ['name'],
-    samples: ['María'],
+    body: 'Hola {{1}}, tu solicitud del kit gratis para {{2}} sigue pendiente. Con una foto del local o tu ficha de Google Maps la dejamos lista.',
+    vars: ['name', 'business'],
+    samples: ['María', 'Peluquería María'],
     nudge: true,
   },
   M3: {
     subject: 'Cerramos tu solicitud del kit por ahora',
     template: 'b2b_m3_cierre',
     category: 'UTILITY',
-    body: 'Hola {{1}}, cerramos tu solicitud por ahora. Si todavía quieres el kit para {{2}}, respóndenos aquí y la reabrimos.',
+    body: 'Hola {{1}}, cerramos tu solicitud por ahora. Si todavía te interesa Don Cabello para {{2}}, respóndenos aquí y la reabrimos.',
     vars: ['name', 'business'],
     samples: ['María', 'Peluquería María'],
     nudge: true,
   },
   M4: {
-    subject: 'Negocio verificado: elige los productos de tu kit',
+    subject: 'Elige los productos de tu kit gratis',
     // Approval can come days after their last message, when only a template gets through.
     template: 'b2b_m4_verificado',
     category: 'UTILITY',
-    body: '¡Negocio verificado! Elige los 5 productos de tu kit y confírmanos la dirección de envío. Llega en 48–72 h.',
-    vars: [],
-    samples: [],
+    body: 'Hola {{1}}, ya podemos preparar el kit gratis de {{2}}. Elige los 5 productos y confírmanos la dirección de envío. Llega en 48–72 h.',
+    vars: ['name', 'business'],
+    samples: ['María', 'Peluquería María'],
+  },
+  M4_TIE: {
+    subject: 'Tu primer pedido, con tu kit gratis incluido',
+    template: 'b2b_m4_verificado_tienda',
+    category: 'MARKETING',
+    body: 'Hola {{1}}, ya podemos preparar el primer pedido de {{2}}: tienes un 60% de descuento en todo el catálogo y tu kit gratis de 5 productos va incluido. Dinos qué productos quieres y te lo dejamos listo.',
+    vars: ['name', 'business'],
+    samples: ['Ana', 'Tienda Ana'],
   },
   M5: {
     subject: 'Tu kit va en camino',
@@ -199,6 +219,14 @@ export const MESSAGES: Record<string, MessageDef> = {
     vars: ['name', 'business'],
     samples: ['María', 'Peluquería María'],
   },
+  M9_TIE: {
+    template: 'b2b_m9_cuenta_activa_tienda',
+    category: 'MARKETING',
+    subject: 'Tu cuenta mayorista ya está activa',
+    body: 'Hola {{1}}, la cuenta mayorista de {{2}} ya está activa. En tu primer pedido tienes un 60% de descuento en todo el catálogo y tu kit gratis de 5 productos va incluido. Dinos qué productos quieres y te preparamos el pedido.',
+    vars: ['name', 'business'],
+    samples: ['Ana', 'Tienda Ana'],
+  },
   M9_DIS: {
     template: 'b2b_m9_cuenta_distribuidor',
     category: 'UTILITY',
@@ -246,9 +274,15 @@ export function stageMessages(
   // There is no kit for a distributor: a person arranges their area with them.
   if (lead.segment === 'DIS') return []
   if (to === 'kit_enviado') return lead.tracking_url ? [{ kind: 'M5', days: 0 }] : []
-  if (to === 'verificado') return [{ kind: 'M4', days: 0 }]
-  if (to === 'primer_pedido') return [{ kind: lead.zone_status === 'taken' ? 'M8B' : 'M8', days: 0 }]
+  // Salon or shop decides how they get the kit, so no type means no promise.
+  if (to === 'verificado') return lead.segment ? [{ kind: 'M4', days: 0 }] : []
+  if (to === 'primer_pedido') {
+    const thanks: MessageKind = lead.zone_status === 'taken' ? 'M8B' : 'M8'
+    // A shop has its kit in this parcel: a few days to arrive, a few to look at it.
+    return [{ kind: thanks, days: 0 }, ...(lead.segment === 'TIE' ? [{ kind: 'M6' as const, days: 7 }] : [])]
+  }
   if (to !== 'kit_recibido') return []
+  if (lead.segment === 'TIE') return [{ kind: 'M6', days: 3 }]
   // M7 asks them to request an account; one that has already asked waits for us.
   const offer: MessageKind | null = lead.account_active_at ? 'M9' : lead.shopify_company_id ? null : 'M7'
   return [{ kind: 'M6', days: 3 }, ...(offer ? [{ kind: offer, days: 7 }] : [])]
@@ -293,7 +327,10 @@ export const kindLabel = (kind: string) => KIND_TITLE[baseKind(kind)] ?? 'Messag
 export const isTeamTemplate = (name: string) => name === ALERT_TEMPLATE.name || name === 'b2b_aviso_equipo'
 
 const templateKey = (name: string) => Object.keys(MESSAGES).find((k) => MESSAGES[k].template === name) ?? null
-const TITLE_EXTRA: Record<string, string> = { M6_SAL: 'Opinion, salon', M6_TIE: 'Opinion, shop', M9_DIS: 'Account active, distributor' }
+const TITLE_EXTRA: Record<string, string> = {
+  M1_TIE: 'Welcome, shop', M4_TIE: 'Verified, shop', M6_SAL: 'Opinion, salon', M6_TIE: 'Opinion, shop',
+  M9_TIE: 'Account active, shop', M9_DIS: 'Account active, distributor',
+}
 
 /** "b2b_m4_verificado" → "Verified"; any other name just loses its underscores. */
 export function templateTitle(name: string): string {
@@ -318,12 +355,10 @@ export function templateFields(
   return MESSAGES[key].vars.map((v, i) => ({ label: VAR_LABEL[v], value: values[i] }))
 }
 
-/** M6 and M9 are worded per segment; every other kind is its own definition. */
+/** Some kinds are worded per segment (M1_TIE, M9_DIS…); without a wording of its own, a segment gets the general one. */
 export function messageFor(kind: string, segment: Segment | null): MessageDef | null {
   const base = baseKind(kind)
-  if (base === 'M6') return MESSAGES[segment === 'TIE' ? 'M6_TIE' : 'M6_SAL']
-  if (base === 'M9') return MESSAGES[segment === 'DIS' ? 'M9_DIS' : 'M9']
-  return MESSAGES[base] ?? null
+  return MESSAGES[`${base}_${segment}`] ?? MESSAGES[base] ?? MESSAGES[`${base}_SAL`] ?? null
 }
 
 /** The email version: the approved words, plus how to answer and who writes. */
