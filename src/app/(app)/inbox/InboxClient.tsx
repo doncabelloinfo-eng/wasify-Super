@@ -3,8 +3,8 @@
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { supabaseBrowser } from '@/lib/supabase/client'
-import { appendMessage, sessionWindow } from '@/lib/window'
+import { listen } from '@/lib/supabase/client'
+import { appendMessage, sessionWindow, UNREAD_EVENT } from '@/lib/window'
 import { avatarColors, contactAddress, contactLabel, initialsOf } from '@/lib/phone'
 import { previewText } from '@/lib/preview'
 import { unsentTexts } from '@/lib/unsent'
@@ -123,6 +123,7 @@ export function InboxClient({
     }
     setConvs(json.conversations ?? [])
     setUnread(json.unread)
+    window.dispatchEvent(new CustomEvent(UNREAD_EVENT, { detail: json.unread }))
   }, [toast])
 
   const loadThread = useCallback(async (id: string) => {
@@ -187,9 +188,7 @@ export function InboxClient({
   /* ------------------------------ realtime ---------------------------- */
 
   useEffect(() => {
-    const sb = supabaseBrowser()
-    const channel = sb
-      .channel('inbox')
+    const stop = listen('inbox', (c) => c
       .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, () => {
         loadConversations()
       })
@@ -200,8 +199,7 @@ export function InboxClient({
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
         const m = payload.new as Msg
         setMessages((prev) => prev.map((p) => (p.id === m.id ? { ...p, ...m } : p)))
-      })
-      .subscribe()
+      }))
 
     // Reconnect / tab-visible resync so a dropped socket never silently stales.
     const onVisible = () => {
@@ -213,7 +211,7 @@ export function InboxClient({
     document.addEventListener('visibilitychange', onVisible)
 
     return () => {
-      sb.removeChannel(channel)
+      stop()
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [loadConversations, loadThread])

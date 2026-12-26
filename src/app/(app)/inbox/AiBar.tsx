@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { supabaseBrowser } from '@/lib/supabase/client'
+import { listen } from '@/lib/supabase/client'
 import { Button, Toggle, relTime, useToast } from '@/components/ui'
 import type { Channel } from './types'
 
@@ -29,15 +29,13 @@ export function useAi(conversationId: string, channel: Channel, refreshKey: unkn
   }, [load, refreshKey])
 
   useEffect(() => {
-    const sb = supabaseBrowser()
-    const sub = sb
-      .channel(`ai-${conversationId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'ai_replies', filter: `conversation_id=eq.${conversationId}` }, load)
-      .subscribe()
+    const stop = listen(`ai-${conversationId}`, (c) =>
+      c.on('postgres_changes', { event: '*', schema: 'public', table: 'ai_replies', filter: `conversation_id=eq.${conversationId}` }, load)
+    )
     // Drafts arrive seconds after the message; do not depend on the socket.
     const timer = setInterval(() => document.visibilityState === 'visible' && load(), 15_000)
     return () => {
-      sb.removeChannel(sub)
+      stop()
       clearInterval(timer)
     }
   }, [conversationId, load])

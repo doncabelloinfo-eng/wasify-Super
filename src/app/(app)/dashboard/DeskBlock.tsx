@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import type { Desk } from '@/app/api/dashboard/desk/route'
 import { Card, CardTitle, ErrorState, Skeleton, money, num, relTime } from '@/components/ui'
-import { supabaseBrowser } from '@/lib/supabase/client'
+import { listen } from '@/lib/supabase/client'
 
 const SHOWN = 6
 
@@ -28,13 +28,12 @@ export function DeskBlock() {
 
   useEffect(() => {
     load()
-    const sb = supabaseBrowser()
-    const live = sb.channel('desk').on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, load).subscribe()
+    const stop = listen('desk', (c) => c.on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, load))
     const onVisible = () => document.visibilityState === 'visible' && load()
     document.addEventListener('visibilitychange', onVisible)
     const timer = setInterval(onVisible, 60_000)
     return () => {
-      sb.removeChannel(live)
+      stop()
       document.removeEventListener('visibilitychange', onVisible)
       clearInterval(timer)
     }

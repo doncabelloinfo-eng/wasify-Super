@@ -6,11 +6,11 @@ import { usePathname, useSearchParams } from 'next/navigation'
 import { Sidebar, NAV_FOLDS, NAV_ITEMS, isActive, useFolds, type NavItem } from './Sidebar'
 import { Topbar, type ShellNotification } from './Topbar'
 import { APP_NAME } from '@/lib/brand'
-import { supabaseBrowser } from '@/lib/supabase/client'
+import { listen, supabaseBrowser } from '@/lib/supabase/client'
 import { IconBell, IconChevronDown, IconChevronRight, IconDashboard, IconMail, IconMenu, IconStore, IconWhatsApp } from '@/components/icons'
 import { alertsOffQuietly, registerWorker } from '@/lib/push-client'
 import { clearUnsent } from '@/lib/unsent'
-import { countUnread, type Unread } from '@/lib/window'
+import { countUnread, UNREAD_EVENT, UNREAD_ROWS, type Unread } from '@/lib/window'
 
 export type ShellContext = {
   userName: string
@@ -96,26 +96,27 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
     const sb = supabaseBrowser()
 
     const refreshUnread = async () => {
-      const { data } = await sb.from('conversations').select('unread_count, email_unread')
+      const { data } = await sb.from('conversations').select('unread_count, email_unread').or(UNREAD_ROWS)
       if (data) setCounts(countUnread(data))
     }
 
-    const channel = sb
-      .channel('shell')
+    const stop = listen('shell', (c) => c
       .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, refreshUnread)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
         setNotifs((prev) => [payload.new as ShellNotification, ...prev].slice(0, 20))
-      })
-      .subscribe()
+      }))
 
     const onVisible = () => {
       if (document.visibilityState === 'visible') refreshUnread()
     }
+    const onInbox = (e: Event) => setCounts((e as CustomEvent<Unread>).detail)
     document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener(UNREAD_EVENT, onInbox)
 
     return () => {
-      sb.removeChannel(channel)
+      stop()
       document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener(UNREAD_EVENT, onInbox)
     }
   }, [])
 

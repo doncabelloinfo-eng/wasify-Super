@@ -2,6 +2,7 @@ import { withAuth, jsonBody, badRequest } from '@/lib/api'
 import { findContactByEmail, findOrCreateContact, findOrCreateConversation, findOrCreateEmailContact } from '@/lib/contacts'
 import { cleanEmail } from '@/lib/email/text'
 import { sanitizePhone, isValidPhone } from '@/lib/phone'
+import { UNREAD_ROWS } from '@/lib/window'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -37,7 +38,7 @@ export async function GET(request: Request) {
 
     const [{ data, error }, waiting] = await Promise.all([
       query,
-      supabase.from('conversations').select('unread_count, email_unread').or('unread_count.gt.0,email_unread.gt.0').limit(1000),
+      supabase.from('conversations').select('unread_count, email_unread').or(UNREAD_ROWS).limit(1000),
     ])
     if (error) badRequest(error.message)
 

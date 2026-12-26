@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { AppShell, type ShellContext } from '@/components/shell/AppShell'
-import { countUnread } from '@/lib/window'
+import { countUnread, UNREAD_ROWS } from '@/lib/window'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,7 +31,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       .from('whatsapp_config')
       .select('connection_status, quality_rating, messaging_tier, display_phone_number')
       .maybeSingle(),
-    supabase.from('conversations').select('unread_count, email_unread'),
+    supabase.from('conversations').select('unread_count, email_unread').or(UNREAD_ROWS),
     supabase
       .from('notifications')
       .select('id, kind, text, link, created_at, read_at')

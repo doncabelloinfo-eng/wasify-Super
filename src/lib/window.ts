@@ -59,6 +59,12 @@ export function canSendFreeText(lastInboundAt: string | null | undefined): boole
 
 export type Unread = { whatsapp: number; email: number }
 
+/** Only chats with something unread: a full list would stop at the row limit. */
+export const UNREAD_ROWS = 'unread_count.gt.0,email_unread.gt.0'
+
+/** The inbox tells the menu its numbers, so the two never disagree on screen. */
+export const UNREAD_EVENT = 'app:unread'
+
 /** Unread messages per inbox, for the badges. */
 export function countUnread(rows: Array<{ unread_count?: number | null; email_unread?: number | null }> | null | undefined): Unread {
   return (rows ?? []).reduce<Unread>(
