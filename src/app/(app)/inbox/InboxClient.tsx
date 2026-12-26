@@ -133,6 +133,8 @@ export function InboxClient({
   const [newChatOpen, setNewChatOpen] = useState(false)
 
   const scrollRef = useRef<HTMLDivElement>(null)
+  const threadRef = useRef<HTMLDivElement>(null)
+  const atNewest = useRef(true)
   /** Blocks a second click firing another REAL send before the first returns. */
   const sendingTemplateRef = useRef(false)
   /** What is on screen NOW, for answers that arrive after a switch. */
@@ -271,23 +273,37 @@ export function InboxClient({
   }, [loadConversations, loadThread])
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
+    atNewest.current = true
+    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }, [messages.length, activeId])
 
-  // The summary, a draft or the keyboard takes room from the chat; whoever was
-  // at the newest message stays there.
+  // The summary, a draft or the keyboard takes room from the chat, and photos
+  // and voice notes grow while they load. Whoever is at the newest message
+  // stays there; whoever scrolled up is left alone.
   const chatOpen = !!activeId && !!convs
   useEffect(() => {
     const box = scrollRef.current
-    if (!box) return
-    let height = box.clientHeight
+    const thread = threadRef.current
+    if (!box || !thread) return
+    // Only a move upwards leaves the newest message. A scroll event can also
+    // arrive after the content has grown, and that is not the reader moving.
+    let last = box.scrollTop
+    const onScroll = () => {
+      const near = box.scrollHeight - box.scrollTop - box.clientHeight < 60
+      if (near) atNewest.current = true
+      else if (box.scrollTop < last) atNewest.current = false
+      last = box.scrollTop
+    }
     const watch = new ResizeObserver(() => {
-      const lost = height - box.clientHeight
-      height = box.clientHeight
-      if (lost > 0) box.scrollTop += lost
+      if (atNewest.current) box.scrollTop = box.scrollHeight
     })
     watch.observe(box)
-    return () => watch.disconnect()
+    watch.observe(thread)
+    box.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      watch.disconnect()
+      box.removeEventListener('scroll', onScroll)
+    }
   }, [activeId, chatOpen, pane])
 
   /* ----------------------------- filtering ---------------------------- */
@@ -853,7 +869,7 @@ export function InboxClient({
                   </div>
                 )}
 
-                <div className="flex flex-col gap-2">
+                <div ref={threadRef} className="flex flex-col gap-2">
                   {messages.map((m, i) => (
                     <MessageBubble
                       key={m.id}
