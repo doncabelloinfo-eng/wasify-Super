@@ -663,7 +663,7 @@ export function InboxClient({
           ) : (
             <>
               <div
-                className="flex min-h-[54px] items-center gap-2.5 px-4 py-2"
+                className={`flex min-h-[54px] items-center gap-2.5 px-4 py-2 ${compact ? 'flex-wrap' : ''}`}
                 style={{ background: 'var(--w-card)', borderBottom: '1px solid var(--w-border)' }}
               >
                 {compact && (
@@ -676,12 +676,13 @@ export function InboxClient({
                   </button>
                 )}
                 <span
-                  className="flex h-[34px] w-[34px] items-center justify-center rounded-full text-[12px] font-bold"
+                  className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-[12px] font-bold"
                   style={{ background: '#F0FDF4', color: '#16A34A' }}
                 >
                   {initialsOf(active.contacts?.name || active.contacts?.email, active.contacts?.phone)}
                 </span>
-                <div className="min-w-0 flex-1">
+                {/* On a phone the name takes the first line and the controls the second. */}
+                <div className={compact ? 'min-w-[70%] flex-1' : 'min-w-0 flex-1'}>
                   <div className="truncate text-[14px] font-bold">
                     {contactLabel(active.contacts)}
                   </div>
@@ -706,7 +707,7 @@ export function InboxClient({
                 <select
                   value={active.assigned_to ?? ''}
                   onChange={(e) => assign(e.target.value || null)}
-                  className="cursor-pointer rounded-lg border px-2 py-1 text-[12px]"
+                  className={`cursor-pointer rounded-lg border px-2 py-1 text-[12px] ${compact ? 'min-w-0 flex-1' : ''}`}
                   style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
                 >
                   <option value="">Unassigned</option>
@@ -720,7 +721,7 @@ export function InboxClient({
                 <select
                   value={active.status}
                   onChange={(e) => setStatus(e.target.value)}
-                  className="cursor-pointer rounded-lg border px-2 py-1 text-[12px]"
+                  className={`cursor-pointer rounded-lg border px-2 py-1 text-[12px] ${compact ? 'min-w-0 flex-1' : ''}`}
                   style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
                 >
                   <option value="open">Open</option>
