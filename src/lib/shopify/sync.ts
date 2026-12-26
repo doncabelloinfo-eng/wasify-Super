@@ -265,27 +265,18 @@ async function changedNodes(
   })
 }
 
-export async function syncStore(
+/**
+ * The catalog alone. Runs right after connecting, also when consumer orders
+ * and carts stay out: a product says nothing about a person.
+ */
+export async function syncProducts(
   db: any,
   config: ShopifyConfig & { token: string },
-  opts: { maxPages?: number; sinceDays?: number; budgetMs?: number } = {}
-): Promise<SyncResult> {
-  const maxPages = opts.maxPages ?? 8
-  const sinceDays = opts.sinceDays ?? 90
-  const floor = new Date(Date.now() - sinceDays * 86400_000).toISOString().slice(0, 10)
-  // Stop comfortably before Vercel Hobby's 60-second kill, leaving room for
-  // the roll-ups and the bookkeeping write after the loops.
+  opts: { maxPages?: number; budgetMs?: number } = {}
+): Promise<Pick<SyncResult, 'products' | 'errors' | 'partial'>> {
+  const result = { products: 0, errors: [] as string[], partial: false }
+  const maxPages = opts.maxPages ?? 20
   const deadline = Date.now() + (opts.budgetMs ?? 45_000)
-
-  const result: SyncResult = { orders: 0, checkouts: 0, products: 0, errors: [], partial: false }
-  // B2B only: consumer orders, carts and products stay in Shopify.
-  if ((config as any).consumer_import_enabled === false) return result
-  const touchedContacts = new Set<string>()
-
-  /* ----------------------------- products ----------------------------- */
-  // Products first and in ONE batched write per page: they are what the
-  // Catalog screen and recovery discounts need, and per-row writes were the
-  // main reason a big store never fit inside the time budget.
   try {
     const { count, error, ranOut } = await paginate(
       config,
@@ -330,6 +321,34 @@ export async function syncStore(
   } catch (e: any) {
     result.errors.push(`products: ${e?.message ?? e}`)
   }
+  return result
+}
+
+export async function syncStore(
+  db: any,
+  config: ShopifyConfig & { token: string },
+  opts: { maxPages?: number; sinceDays?: number; budgetMs?: number } = {}
+): Promise<SyncResult> {
+  const maxPages = opts.maxPages ?? 8
+  const sinceDays = opts.sinceDays ?? 90
+  const floor = new Date(Date.now() - sinceDays * 86400_000).toISOString().slice(0, 10)
+  // Stop comfortably before Vercel Hobby's 60-second kill, leaving room for
+  // the roll-ups and the bookkeeping write after the loops.
+  const deadline = Date.now() + (opts.budgetMs ?? 45_000)
+
+  const result: SyncResult = { orders: 0, checkouts: 0, products: 0, errors: [], partial: false }
+  // B2B only: consumer orders, carts and products stay in Shopify.
+  if ((config as any).consumer_import_enabled === false) return result
+  const touchedContacts = new Set<string>()
+
+  /* ----------------------------- products ----------------------------- */
+  // Products first and in ONE batched write per page: they are what the
+  // Catalog screen and recovery discounts need, and per-row writes were the
+  // main reason a big store never fit inside the time budget.
+  const products = await syncProducts(db, config, { maxPages, budgetMs: deadline - Date.now() })
+  result.products = products.products
+  result.partial = products.partial
+  result.errors.push(...products.errors)
 
   /* ---------------------------- checkouts ----------------------------- */
   // Before orders: carts are the feature the merchant is usually waiting on,

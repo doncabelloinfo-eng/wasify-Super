@@ -265,6 +265,8 @@ describe('safe by default', () => {
   it('lets Meta reach the lead webhook without a session, and checks the signature first', () => {
     expect(readFileSync(join(process.cwd(), 'src/middleware.ts'), 'utf8')).toContain("'/api/meta/webhook'")
     const route = readFileSync(join(process.cwd(), 'src/app/api/meta/webhook/route.ts'), 'utf8')
-    expect(route.indexOf('safeEqual(request.headers')).toBeLessThan(route.indexOf('JSON.parse(raw)'))
+    const [checked, used] = [route.indexOf("if (signer === 'invalid')"), route.indexOf('for (const entry of payload.entry')]
+    expect(checked).toBeGreaterThan(0)
+    expect(checked).toBeLessThan(used)
   })
 })

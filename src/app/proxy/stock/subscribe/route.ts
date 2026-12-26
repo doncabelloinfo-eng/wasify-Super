@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { processSubscribe, type SubscribeBody } from '@/app/api/stock/subscribe/route'
-import { verifyProxySignature } from '@/lib/flow/stock-alerts'
+import { verifyProxyRequest } from '@/lib/shopify/app'
+import { createServiceClient } from '@/lib/supabase/server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -16,18 +17,18 @@ export const dynamic = 'force-dynamic'
  *
  * That signature is HMAC'd with the API secret of the app THE PROXY IS
  * CONFIGURED ON. If that is ibBan's own custom app rather than this one, set
- * SHOPIFY_PROXY_SECRET to that app's secret; otherwise SHOPIFY_CLIENT_SECRET
- * is used. Verification is fail-closed, like every other signed entry point.
+ * SHOPIFY_PROXY_SECRET to that app's secret; otherwise the app this store is
+ * connected with counts. Verification is fail-closed, like every other signed entry point.
  */
 export async function POST(request: Request) {
-  const secret = process.env.SHOPIFY_PROXY_SECRET || process.env.SHOPIFY_CLIENT_SECRET
-  if (!secret) {
+  const url = new URL(request.url)
+  const signed = await verifyProxyRequest(createServiceClient(), url.searchParams)
+  if (signed === 'unconfigured') {
     console.error('[stock-proxy] no proxy secret configured — refusing all traffic')
     return new NextResponse('App proxy secret is not configured', { status: 503 })
   }
 
-  const url = new URL(request.url)
-  if (!verifyProxySignature(url.searchParams, secret)) {
+  if (signed === 'invalid') {
     return NextResponse.json(
       {
         error: 'Invalid app proxy signature',

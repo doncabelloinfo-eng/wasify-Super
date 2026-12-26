@@ -1,7 +1,8 @@
 import { decrypt, isLegacyFormat, encrypt } from '@/lib/crypto'
 import { createServiceClient } from '@/lib/supabase/server'
 
-export const GRAPH_VERSION = 'v22.0'
+/** v22 has already ended for the Marketing API, which the lead forms belong to. */
+export const GRAPH_VERSION = 'v25.0'
 export const GRAPH_BASE = `https://graph.facebook.com/${GRAPH_VERSION}`
 
 export type WhatsAppConfig = {
@@ -127,10 +128,15 @@ export async function configByPhoneNumberId(phoneNumberId: string) {
 export async function fetchPhoneNumberInfo(phoneNumberId: string, token: string) {
   return graphFetch(phoneNumberId, token, {
     query: {
-      fields:
-        'verified_name,display_phone_number,quality_rating,code_verification_status,platform_type,throughput,messaging_limit_tier',
+      fields: 'verified_name,display_phone_number,quality_rating,code_verification_status,platform_type,throughput,status',
     },
   })
+}
+
+/** How many people may be written to in 24 hours. Extra information: a refusal is no reason to call the number broken. */
+export async function fetchNumberLimit(phoneNumberId: string, token: string): Promise<string | null> {
+  const res = await graphFetch(phoneNumberId, token, { query: { fields: 'whatsapp_business_manager_messaging_limit' } })
+  return res.ok ? (res.data?.whatsapp_business_manager_messaging_limit ?? null) : null
 }
 
 export async function fetchWabaInfo(wabaId: string, token: string) {

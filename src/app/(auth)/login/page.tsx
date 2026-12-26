@@ -6,13 +6,14 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { AuthShell } from '@/components/AuthShell'
 import { APP_NAME } from '@/lib/brand'
+import { safeNext } from '@/lib/safe-next'
 import { Button, Input } from '@/components/ui'
 
 function LoginForm() {
   const router = useRouter()
   const params = useSearchParams()
   // Fall back to '/', which routes phones to the Inbox and desktops to the Dashboard.
-  const next = params.get('next') || '/'
+  const next = safeNext(params.get('next'))
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -32,6 +33,11 @@ function LoginForm() {
       return
     }
 
+    // A step of the Shopify connection goes on outside the app: a real page load.
+    if (next.startsWith('/api/')) {
+      window.location.assign(next)
+      return
+    }
     router.push(next)
     router.refresh()
   }

@@ -3,7 +3,7 @@ import { withAuth } from '@/lib/api'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-/** Forget the store credentials. Mirrored commerce data is kept for history. */
+/** Forget the store credentials. The app keys and the mirrored commerce data stay. */
 export async function POST() {
   return withAuth(async ({ supabase }) => {
     const { error } = await supabase

@@ -1,7 +1,7 @@
 import { NextResponse, after } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
 import { normalizeShopDomain } from '@/app/api/shopify/connect/route'
-import { verifyProxySignature } from '@/lib/flow/stock-alerts'
+import { verifyProxyRequest } from '@/lib/shopify/app'
 import { toMetaPhone } from '@/lib/flow/order-confirmation'
 import { makeRateLimiter, requestIp } from '@/lib/rate-limit'
 import { findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
@@ -45,11 +45,11 @@ type Body = {
 }
 
 export async function POST(request: Request) {
-  const secret = process.env.SHOPIFY_PROXY_SECRET || process.env.SHOPIFY_CLIENT_SECRET
-  if (!secret) return new NextResponse('Proxy secret is not configured', { status: 503 })
-
   const url = new URL(request.url)
-  if (!verifyProxySignature(url.searchParams, secret)) {
+  const db = createServiceClient()
+  const signed = await verifyProxyRequest(db, url.searchParams)
+  if (signed === 'unconfigured') return new NextResponse('Proxy secret is not configured', { status: 503 })
+  if (signed === 'invalid') {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
@@ -82,7 +82,6 @@ export async function POST(request: Request) {
     )
   }
 
-  const db = createServiceClient()
 
   const { data: config } = await db
     .from('shopify_config')

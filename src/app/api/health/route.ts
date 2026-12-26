@@ -39,6 +39,8 @@ const MIGRATION_PROBES: Array<{ table: string; columns: string }> = [
   { table: 'conversations', columns: 'ai_paused, ai_lock_until' },
   { table: 'messages', columns: 'channel, received_at' },
   { table: 'chatbot_config', columns: 'ai_mode, ai_enabled_at' },
+  { table: 'shopify_config', columns: 'client_id, pending_client_id, refresh_token_expires_at' },
+  { table: 'whatsapp_config', columns: 'app_secret, meta_token, meta_token_expires_at' },
 ]
 
 async function databaseStatus(): Promise<{ ok: boolean; message: string | null }> {
@@ -120,8 +122,8 @@ export async function GET(request: Request) {
     {
       key: 'META_APP_SECRET',
       ok: !!env.META_APP_SECRET,
-      required: true,
-      breaks: 'The WhatsApp webhook refuses all traffic (503) — no inbound messages arrive.',
+      required: false,
+      breaks: 'WhatsApp messages and leads only arrive when the App secret is saved in Integrations > Meta.',
     },
     {
       key: 'DATABASE_SCHEMA',
@@ -148,13 +150,13 @@ export async function GET(request: Request) {
       key: 'SHOPIFY_CLIENT_ID',
       ok: !!env.SHOPIFY_CLIENT_ID,
       required: false,
-      breaks: 'Shopify cannot be connected. Fine to leave unset if you are not using Shopify yet.',
+      breaks: 'Shopify is connected with the keys saved in Integrations instead. Fine to leave unset.',
     },
     {
       key: 'SHOPIFY_CLIENT_SECRET',
       ok: !!env.SHOPIFY_CLIENT_SECRET,
       required: false,
-      breaks: 'The Shopify webhook refuses all traffic (503) — no orders or abandoned carts.',
+      breaks: 'Shopify news is checked with the Client secret saved in Integrations instead. Fine to leave unset.',
     },
   ]
 
@@ -187,8 +189,8 @@ export async function GET(request: Request) {
         shopify: `${siteUrl}/api/shopify/webhook`,
       },
       shopify: {
-        // Paste this verbatim into Partner Dashboard → Configuration →
-        // Redirect URLs, then Release the version. A mismatch of even one
+        // Paste this verbatim into the app version (Dev Dashboard) →
+        // Redirect URLs, then Release it. A mismatch of even one
         // character is "The redirect_uri is not whitelisted".
         redirectUrl: `${siteUrl}/api/shopify/callback`,
         siteUrlValid: site.ok,

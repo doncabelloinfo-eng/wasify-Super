@@ -1,5 +1,8 @@
 import { withAuth } from '@/lib/api'
 import { siteUrlStatus } from '@/lib/site-url'
+import { SHOPIFY_API_VERSION, SHOPIFY_SCOPES } from '@/lib/shopify/admin'
+import { appForScreen } from '@/lib/shopify/app'
+import { serverRegion } from '@/lib/shopify/check'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -7,14 +10,8 @@ export const dynamic = 'force-dynamic'
 /** Everything the Integrations screen renders, in one call. */
 export async function GET() {
   return withAuth(async ({ supabase }) => {
-    const [shopify, whatsapp, waEvents, shopEvents, apiKeys, templates] = await Promise.all([
+    const [shopify, waEvents, shopEvents, apiKeys, templates] = await Promise.all([
       supabase.from('shopify_config').select('*').maybeSingle(),
-      supabase
-        .from('whatsapp_config')
-        .select(
-          'phone_number_id, waba_id, business_id, display_phone_number, verified_name, quality_rating, messaging_tier, connection_status, connection_error, webhook_subscribed, last_verified_at, access_token, verify_token'
-        )
-        .maybeSingle(),
       supabase
         .from('whatsapp_webhook_events')
         .select('id, event_type, status, error, duration_ms, created_at')
@@ -32,16 +29,26 @@ export async function GET() {
       supabase.from('message_templates').select('name, language').eq('status', 'APPROVED').limit(50),
     ])
 
-    const wa = whatsapp.data
     const sh = shopify.data
+    const site = siteUrlStatus()
 
     // Secrets never leave the server — only their presence is reported.
-    const { access_token: _waToken, verify_token: _waVerify, ...waSafe } = (wa ?? {}) as any
-    const { access_token: _shToken, refresh_token: _shRefresh, ...shSafe } = (sh ?? {}) as any
+    const {
+      access_token: _token, refresh_token: _refresh, client_id: _id, client_secret: _secret,
+      pending_client_id: _nextId, pending_client_secret: _nextSecret, ...shSafe
+    } = (sh ?? {}) as any
 
     return {
-      whatsapp: wa ? { ...waSafe, has_token: !!wa.access_token, has_verify_token: !!wa.verify_token } : null,
       shopify: sh ? { ...shSafe, has_token: !!sh.access_token } : null,
+      // What goes into the app version in Shopify's Dev Dashboard.
+      shopifyApp: {
+        ...appForScreen(sh),
+        app_url: site.ok ? `${site.url}/api/shopify/install` : null,
+        redirect_url: site.ok ? `${site.url}/api/shopify/callback` : null,
+        scopes: SHOPIFY_SCOPES.join(','),
+        api_version: SHOPIFY_API_VERSION,
+        aws_region: serverRegion()?.aws ?? null,
+      },
       events: [
         ...(waEvents.data ?? []).map((e: any) => ({ ...e, source: 'WhatsApp', topic: e.event_type })),
         ...(shopEvents.data ?? []).map((e: any) => ({ ...e, source: 'Shopify' })),
@@ -53,7 +60,7 @@ export async function GET() {
       // "Connect Shopify" button that depends on it. If it is unset or still
       // the example placeholder, say so here rather than letting the merchant
       // discover it on Shopify's error page.
-      siteUrlError: siteUrlStatus().message,
+      siteUrlError: site.message,
     }
   })
 }

@@ -6,7 +6,10 @@ import {
   Button, Card, CardTitle, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
   Table, TableSkeleton, Td, Th, ToastProvider, relTime, useAsk, useToast,
 } from '@/components/ui'
-import { IconMeta, IconRefresh, IconShopify, IconTrash, IconWhatsApp } from '@/components/icons'
+import { IconTrash } from '@/components/icons'
+import { MetaCard } from '@/components/connect/MetaCard'
+import { ShopifyCard } from '@/components/connect/ShopifyCard'
+import type { Check } from '@/lib/checks'
 import { formatPhone } from '@/lib/phone'
 
 export default function IntegrationsPage() {
@@ -25,11 +28,9 @@ function IntegrationsScreen() {
   const params = useSearchParams()
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
-  const [waOpen, setWaOpen] = useState(false)
-  const [shopOpen, setShopOpen] = useState(false)
   const [keyOpen, setKeyOpen] = useState(false)
-  const [diagnostics, setDiagnostics] = useState<any>(null)
-  const [busy, setBusy] = useState('')
+  const [checks, setChecks] = useState<{ shopify: Check[] | null; meta: Check[] | null }>({ shopify: null, meta: null })
+  const [testing, setTesting] = useState({ shopify: false, meta: false })
   const [oauthError, setOauthError] = useState('')
   const [recoveryTestOpen, setRecoveryTestOpen] = useState(false)
 
@@ -49,41 +50,32 @@ function IntegrationsScreen() {
     load()
   }, [load])
 
+  /** Asks Shopify and Meta about every part, now. */
+  const test = useCallback(async (which: 'shopify' | 'meta') => {
+    setTesting((t) => ({ ...t, [which]: true }))
+    let result: Check[]
+    try {
+      const res = await fetch(`/api/${which}/check`, { cache: 'no-store' })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error)
+      result = json.checks
+    } catch (e: any) {
+      result = [{ key: 'test', label: 'The test did not run', state: 'problem', detail: e?.message || 'No connection', fix: 'Try again.' }]
+    }
+    setChecks((c) => ({ ...c, [which]: result }))
+    setTesting((t) => ({ ...t, [which]: false }))
+  }, [])
+
   // Surface the OAuth round-trip result. Success is a toast; a failure is a
   // banner that stays put — these messages name the variable to fix and are
   // far too long to read before a toast fades.
   useEffect(() => {
-    if (params.get('shopify') === 'connected') toast('Shopify connected')
+    if (params.get('shopify') === 'connected') {
+      toast('Shopify connected')
+      test('shopify')
+    }
     setOauthError(params.get('shopify_error') ?? '')
-  }, [params, toast])
-
-  async function runDiagnostics() {
-    setBusy('diag')
-    try {
-      const res = await fetch('/api/whatsapp/diagnostics', { cache: 'no-store' })
-      const json = await res.json()
-      if (!res.ok) {
-        toast(json.error, 'red')
-        return
-      }
-      setDiagnostics(json)
-      load()
-    } finally {
-      setBusy('')
-    }
-  }
-
-  async function subscribe() {
-    setBusy('sub')
-    try {
-      const res = await fetch('/api/whatsapp/diagnostics', { method: 'POST' })
-      const json = await res.json()
-      toast(res.ok ? 'Subscribed to the WABA webhooks' : json.error, res.ok ? 'green' : 'red')
-      load()
-    } finally {
-      setBusy('')
-    }
-  }
+  }, [params, toast, test])
 
   async function disconnectShopify() {
     if ((await ask({ title: 'Disconnect Shopify?', body: 'New orders and customers no longer arrive here. What is already saved stays.', yes: 'Disconnect', danger: true })) === null) return
@@ -101,13 +93,15 @@ function IntegrationsScreen() {
     load()
   }
 
-  const wa = data?.whatsapp
   const sh = data?.shopify
   const siteUrl = data?.siteUrl || (typeof window !== 'undefined' ? window.location.origin : '')
 
   return (
     <Page>
-      <PageHeader title="Integrations" subtitle="Shopify & Meta WhatsApp connections, webhook health and API access" />
+      <PageHeader
+        title="Integrations" subtitle="Shopify, WhatsApp and Meta leads"
+        actions={<Button variant="primary" loading={testing.shopify || testing.meta} onClick={() => { test('shopify'); test('meta') }}>Test everything</Button>}
+      />
 
       {error && (
         <div className="mb-4">
@@ -137,185 +131,12 @@ function IntegrationsScreen() {
         <TableSkeleton rows={6} cols={4} />
       ) : (
         <>
-          {/* connection cards */}
-          <div className="mb-5 grid gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))' }}>
-            {/* WhatsApp */}
-            <Card>
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="flex h-10 w-10 items-center justify-center rounded-[10px]"
-                    style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
-                  >
-                    <IconWhatsApp size={22} />
-                  </span>
-                  <div>
-                    <div className="text-[14.5px] font-semibold">WhatsApp Cloud API</div>
-                    <div className="text-[12px]" style={{ color: 'var(--w-muted)' }}>
-                      {wa?.display_phone_number || 'No number connected'}
-                    </div>
-                  </div>
-                </div>
-                <Pill
-                  tone={
-                    wa?.connection_status === 'connected'
-                      ? 'green'
-                      : wa?.connection_status === 'error'
-                        ? 'red'
-                        : 'gray'
-                  }
-                >
-                  {wa?.connection_status ?? 'disconnected'}
-                </Pill>
-              </div>
-
-              {wa?.connection_error && (
-                <div
-                  className="mt-3 rounded-lg px-2.5 py-2 text-[12px]"
-                  style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
-                >
-                  {wa.connection_error}
-                </div>
-              )}
-
-              {wa?.connection_status === 'connected' && (
-                <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                  <Stat label="Quality" value={qualityWord(wa.quality_rating)} />
-                  <Stat label="Tier" value={tierLabel(wa.messaging_tier)} />
-                </div>
-              )}
-
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                <Button size="sm" variant="primary" onClick={() => setWaOpen(true)}>
-                  {wa?.has_token ? 'Edit credentials' : 'Connect'}
-                </Button>
-                <Button size="sm" onClick={runDiagnostics} loading={busy === 'diag'} disabled={!wa?.has_token}>
-                  Run diagnostics
-                </Button>
-                <Button size="sm" onClick={subscribe} loading={busy === 'sub'} disabled={!wa?.waba_id}>
-                  Subscribe webhook
-                </Button>
-              </div>
-
-              {diagnostics && (
-                <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--w-border)' }}>
-                  {diagnostics.checks.map((c: any) => (
-                    <div key={c.name} className="flex items-start gap-2 py-1 text-[12.5px]">
-                      <span style={{ color: c.ok ? 'var(--w-green-text)' : 'var(--w-error-text)' }}>{c.ok ? '✓' : '✕'}</span>
-                      <span className="min-w-0">
-                        <b>{c.name}</b> — <span style={{ color: 'var(--w-muted)' }}>{c.detail}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </Card>
-
-            {/* Shopify */}
-            <Card>
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="flex h-10 w-10 items-center justify-center rounded-[10px]"
-                    style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
-                  >
-                    <IconShopify size={22} />
-                  </span>
-                  <div>
-                    <div className="text-[14.5px] font-semibold">Shopify</div>
-                    <div className="text-[12px]" style={{ color: 'var(--w-muted)' }}>
-                      {sh?.store_domain || 'No store connected'}
-                    </div>
-                  </div>
-                </div>
-                <Pill tone={sh?.connection_status === 'connected' ? 'green' : 'gray'}>
-                  {sh?.connection_status ?? 'disconnected'}
-                </Pill>
-              </div>
-
-              {sh?.connection_error && (
-                <div
-                  className="mt-3 rounded-lg px-2.5 py-2 text-[12px]"
-                  style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
-                >
-                  {sh.connection_error}
-                </div>
-              )}
-
-              {sh?.connection_status === 'connected' && (
-                <>
-                  <div className="mt-3 grid gap-2" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                    <Stat label="Webhooks" value={sh.webhooks_registered ? 'Registered' : 'Not registered'} />
-                    <Stat label="Last sync" value={sh.last_sync_at ? relTime(sh.last_sync_at) : 'never'} />
-                  </div>
-                  <div className="mt-2 text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
-                    Scopes: {sh.scopes || '—'}
-                  </div>
-                </>
-              )}
-
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                <Button size="sm" variant="primary" onClick={() => setShopOpen(true)}>
-                  {sh?.has_token ? 'Reconnect' : 'Connect store'}
-                </Button>
-                {sh?.has_token && (
-                  <>
-                    <Button
-                      size="sm"
-                      onClick={async () => {
-                        setBusy('sync')
-                        const res = await fetch('/api/shopify/sync', { method: 'POST' })
-                        const json = await res.json()
-                        // A per-resource failure used to be swallowed: the
-                        // toast reported a happy "0 products" while the real
-                        // reason sat unread in result.errors.
-                        toast(
-                          !res.ok
-                            ? json.error
-                            : json.errors?.length
-                              ? json.errors.join(' · ')
-                              : `Synced ${json.orders} orders, ${json.checkouts} carts, ${json.products} products` +
-                                (json.partial ? ' — more history remains, press Sync again to continue' : ''),
-                          res.ok && !json.errors?.length ? 'green' : 'red'
-                        )
-                        setBusy('')
-                        load()
-                      }}
-                      loading={busy === 'sync'}
-                    >
-                      <IconRefresh size={12} /> Sync now
-                    </Button>
-                    <Button
-                      size="sm"
-                      loading={busy === 'hooks'}
-                      onClick={async () => {
-                        setBusy('hooks')
-                        const res = await fetch('/api/shopify/webhooks', { method: 'POST' })
-                        const json = await res.json()
-                        toast(
-                          !res.ok
-                            ? json.error
-                            : json.failed.length
-                              ? `${json.registered.length} registered, ${json.failed.length} failed`
-                              : `All ${json.registered.length} webhooks registered`,
-                          res.ok && !json.failed.length ? 'green' : 'red'
-                        )
-                        setBusy('')
-                        load()
-                      }}
-                    >
-                      Register webhooks
-                    </Button>
-                    <Button size="sm" onClick={() => setRecoveryTestOpen(true)}>
-                      Test recovery
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={disconnectShopify}>
-                      Disconnect
-                    </Button>
-                  </>
-                )}
-              </div>
-            </Card>
+          <div className="mb-5 grid items-start gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))' }}>
+            <MetaCard checks={checks.meta} testing={testing.meta} onChanged={load} onTest={() => test('meta')} />
+            <ShopifyCard
+              key={sh?.store_domain ?? 'none'} shop={sh} app={data.shopifyApp} checks={checks.shopify} testing={testing.shopify}
+              onChanged={load} onTest={() => test('shopify')} onDisconnect={disconnectShopify} onTestReminder={() => setRecoveryTestOpen(true)}
+            />
           </div>
 
           {/* COD + recovery config live here */}
@@ -430,20 +251,6 @@ function IntegrationsScreen() {
         </>
       )}
 
-      {waOpen && (
-        <WhatsAppModal
-          config={wa}
-          siteUrl={siteUrl}
-          onClose={() => setWaOpen(false)}
-          onSaved={() => {
-            setWaOpen(false)
-            load()
-            toast('WhatsApp credentials saved')
-          }}
-        />
-      )}
-
-      {shopOpen && <ShopifyModal siteUrl={siteUrl} onClose={() => setShopOpen(false)} />}
       {recoveryTestOpen && <RecoveryTestModal onClose={() => setRecoveryTestOpen(false)} />}
 
       {keyOpen && (
@@ -455,210 +262,6 @@ function IntegrationsScreen() {
         />
       )}
     </Page>
-  )
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border p-2" style={{ background: 'var(--w-card2)', borderColor: 'var(--w-border)' }}>
-      <div className="text-[10.5px]" style={{ color: 'var(--w-muted)' }}>
-        {label}
-      </div>
-      <div className="text-[13px] font-bold">{value}</div>
-    </div>
-  )
-}
-
-function qualityWord(q: string | null) {
-  return q === 'GREEN' ? 'High' : q === 'YELLOW' ? 'Medium' : q === 'RED' ? 'Low' : '—'
-}
-
-function tierLabel(t: string | null) {
-  const map: Record<string, string> = {
-    TIER_50: '50/24h',
-    TIER_250: '250/24h',
-    TIER_1K: '1K/24h',
-    TIER_10K: '10K/24h',
-    TIER_100K: '100K/24h',
-    TIER_UNLIMITED: 'Unlimited',
-  }
-  return t ? (map[t] ?? t) : '—'
-}
-
-/* ------------------------------------------------------------------ */
-
-function WhatsAppModal({
-  config,
-  siteUrl,
-  onClose,
-  onSaved,
-}: {
-  config: any
-  siteUrl: string
-  onClose: () => void
-  onSaved: () => void
-}) {
-  const toast = useToast()
-  const [form, setForm] = useState({
-    phone_number_id: config?.phone_number_id ?? '',
-    waba_id: config?.waba_id ?? '',
-    business_id: config?.business_id ?? '',
-    app_id: config?.app_id ?? '',
-    access_token: '',
-    verify_token: '',
-  })
-  const [generated, setGenerated] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [testPhone, setTestPhone] = useState('')
-
-  async function save() {
-    setError('')
-    setBusy(true)
-    try {
-      const res = await fetch('/api/whatsapp/config', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      })
-      const json = await res.json()
-      if (!res.ok) {
-        setError(json.error)
-        return
-      }
-      onSaved()
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function generateVerify() {
-    const res = await fetch('/api/whatsapp/config', { method: 'POST' })
-    const json = await res.json()
-    if (res.ok) {
-      setGenerated(json.verify_token)
-      setForm((f) => ({ ...f, verify_token: json.verify_token }))
-    }
-  }
-
-  async function sendTest() {
-    const res = await fetch('/api/whatsapp/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: testPhone }),
-    })
-    const json = await res.json()
-    toast(res.ok ? `Sent — wamid ${json.wamid.slice(-10)}` : json.error, res.ok ? 'green' : 'red')
-  }
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="WhatsApp Cloud API credentials"
-      width={620}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={save}>
-            Save credentials
-          </Button>
-        </>
-      }
-    >
-      <div className="mb-3 grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
-        <Input
-          label="Phone number ID"
-          value={form.phone_number_id}
-          onChange={(e) => setForm({ ...form, phone_number_id: e.target.value })}
-          placeholder="123456789012345"
-          hint="From Meta → WhatsApp → API Setup"
-        />
-        <Input
-          label="WhatsApp Business Account ID"
-          value={form.waba_id}
-          onChange={(e) => setForm({ ...form, waba_id: e.target.value })}
-          placeholder="987654321098765"
-          hint="Needed for templates and webhooks"
-        />
-        <Input
-          label="Meta App ID"
-          value={form.app_id}
-          onChange={(e) => setForm({ ...form, app_id: e.target.value })}
-          placeholder="1234567890123456"
-          hint="developers.facebook.com → your app → App settings. Needed to upload sample images for image-header templates."
-        />
-      </div>
-
-      <Input
-        label="Permanent access token"
-        type="password"
-        value={form.access_token}
-        onChange={(e) => setForm({ ...form, access_token: e.target.value })}
-        placeholder={config?.has_token ? 'Stored — type a new one to replace it' : 'EAAG…'}
-        hint="Encrypted with AES-256-GCM before it is stored. Never sent back to the browser."
-        className="mb-3"
-      />
-
-      <div className="mb-3">
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[12.5px] font-medium">Webhook verify token</span>
-          <Button size="sm" onClick={generateVerify}>
-            Generate
-          </Button>
-        </div>
-        <input
-          value={form.verify_token}
-          onChange={(e) => setForm({ ...form, verify_token: e.target.value })}
-          placeholder={config?.has_verify_token ? 'Stored — generate a new one to replace it' : 'Any random string'}
-          className="w-full rounded-lg border px-3 py-2 text-[13px] outline-none"
-          style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
-        />
-        {generated && (
-          <div
-            className="mt-1.5 rounded-lg px-2.5 py-2 text-[12px]"
-            style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
-          >
-            Copy this into Meta now — <b style={{ fontFamily: "'JetBrains Mono', monospace" }}>{generated}</b>
-          </div>
-        )}
-      </div>
-
-      <div
-        className="mb-3 rounded-[10px] border p-3 text-[12px] leading-relaxed"
-        style={{ background: 'var(--w-card2)', borderColor: 'var(--w-border)' }}
-      >
-        <div className="mb-1 font-semibold">Callback URL for Meta</div>
-        <code style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11.5 }}>
-          {siteUrl}/api/whatsapp/webhook
-        </code>
-        <div className="mt-2" style={{ color: 'var(--w-muted)' }}>
-          Subscribe to the <b>messages</b> field. Also set <b>META_APP_SECRET</b> in your environment — without
-          it the webhook cannot verify that a request really came from Meta.
-        </div>
-      </div>
-
-      {config?.has_token && (
-        <div className="flex items-end gap-2">
-          <Input
-            label="Send a test message to"
-            value={testPhone}
-            onChange={(e) => setTestPhone(e.target.value)}
-            placeholder="+34600123456"
-            className="flex-1"
-          />
-          <Button onClick={sendTest} disabled={!testPhone.trim()} style={{ marginBottom: 2 }}>
-            Send test
-          </Button>
-        </div>
-      )}
-
-      {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
-          {error}
-        </div>
-      )}
-    </Modal>
   )
 }
 
@@ -839,60 +442,6 @@ function RecoveryTestModal({ onClose }: { onClose: () => void }) {
           )}
         </>
       )}
-    </Modal>
-  )
-}
-
-function ShopifyModal({ siteUrl, onClose }: { siteUrl: string; onClose: () => void }) {
-  const [shop, setShop] = useState('')
-
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      title="Connect your Shopify store"
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button
-            variant="primary"
-            disabled={!shop.trim()}
-            onClick={() => {
-              window.location.href = `/api/shopify/connect?shop=${encodeURIComponent(shop.trim())}`
-            }}
-          >
-            Continue to Shopify
-          </Button>
-        </>
-      }
-    >
-      <Input
-        label="Store domain"
-        value={shop}
-        onChange={(e) => setShop(e.target.value)}
-        placeholder="my-store.myshopify.com"
-        hint="You'll be sent to Shopify to approve the permissions, then straight back here."
-      />
-      <div
-        className="mt-3 rounded-[10px] border p-3 text-[12px] leading-relaxed"
-        style={{ background: 'var(--w-card2)', borderColor: 'var(--w-border)' }}
-      >
-        <div className="mb-1 font-semibold">Redirect URL for the Shopify Partner Dashboard</div>
-        <code style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 11.5 }}>
-          {siteUrl}/api/shopify/callback
-        </code>
-        <div className="mt-2" style={{ color: 'var(--w-muted)' }}>
-          Paste it under <b>Configuration → URLs → Redirect URLs</b> and release the version. If it is not
-          listed there character-for-character, Shopify answers{' '}
-          <i>“The redirect_uri is not whitelisted”</i> instead of showing the approval screen.
-        </div>
-      </div>
-
-      <div className="mt-3 text-[12px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
-        The app asks for read access to customers, orders, checkouts, fulfillments and products, plus write
-        access to orders (for COD tags) and discounts (for single-use recovery codes). Widening scopes later
-        always requires you to re-approve.
-      </div>
     </Modal>
   )
 }

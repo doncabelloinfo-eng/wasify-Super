@@ -3,7 +3,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { configByPhoneNumberId } from '@/lib/whatsapp/graph'
 import { saveInboundMedia } from '@/lib/whatsapp/media'
 import { decrypt } from '@/lib/crypto'
-import { hmacHex } from '@/lib/crypto'
+import { maySpeakFor, webhookSigner, type Signer } from '@/lib/meta/app'
 import { sanitizePhone } from '@/lib/phone'
 import { addMeaning, hearStored, type VoiceNote } from '@/lib/ai/voice'
 import { bumpConversation, findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
@@ -12,7 +12,6 @@ import { dispatchInbound } from '@/lib/engines/dispatch'
 import { onContactWrote } from '@/lib/b2b/leads'
 import { onWhatsAppUndelivered } from '@/lib/b2b/jobs'
 import type { InboundCtx, InboundMedia } from '@/lib/engines/types'
-import crypto from 'crypto'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -70,43 +69,49 @@ const STATUS_RANK: Record<string, number> = {
   failed: 5,
 }
 
+/** The accounts a delivery names, by number or by WhatsApp account, with the secret of their own Meta app. */
+async function accountsIn(db: any, payload: any): Promise<any[]> {
+  const entries: any[] = Array.isArray(payload?.entry) ? payload.entry : []
+  const ids = (list: unknown[]) => [...new Set(list.map(String))].filter((id) => /^\d{5,20}$/.test(id)).slice(0, 50)
+  const phones = ids(entries.flatMap((e) => (Array.isArray(e?.changes) ? e.changes : []).map((c: any) => c?.value?.metadata?.phone_number_id)))
+  const found = await Promise.all([
+    db.from('whatsapp_config').select('user_id, app_secret').in('phone_number_id', phones),
+    db.from('whatsapp_config').select('user_id, app_secret').in('waba_id', ids(entries.map((e) => e?.id))),
+  ])
+  return found.flatMap((r) => r.data ?? [])
+}
+
 export async function POST(request: Request) {
   const started = Date.now()
 
-  // Signature must be checked over the RAW bytes, before any parsing.
+  // The signature is checked over the RAW bytes. Until it holds, the body only
+  // says which account's secret to check it with.
   const raw = await request.text()
-  const signature = request.headers.get('x-hub-signature-256') ?? ''
-  const appSecret = process.env.META_APP_SECRET
+  let payload: any = null
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    /* refused below, after the signature */
+  }
+  const db = createServiceClient()
+  const signer = await webhookSigner(raw, request.headers.get('x-hub-signature-256') ?? '', () => accountsIn(db, payload))
 
   // Fail CLOSED. An unverified webhook lets anyone who knows this URL inject
   // messages into a tenant's inbox, mark broadcasts read, or trigger COD
   // confirmations — so a missing secret must refuse traffic, not wave it through.
-  if (!appSecret) {
-    console.error('[wa-webhook] META_APP_SECRET is not set — refusing all webhook traffic')
+  if (signer === 'unconfigured') {
+    console.error('[wa-webhook] no app secret is saved and META_APP_SECRET is not set — refusing all webhook traffic')
     return new NextResponse('Webhook signature verification is not configured', { status: 503 })
   }
 
-  const expected = `sha256=${hmacHex(appSecret, raw)}`
-  const valid =
-    signature.length === expected.length &&
-    crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
-
-  if (!valid) return new NextResponse('Invalid signature', { status: 401 })
-
-  let payload: any
-  try {
-    payload = JSON.parse(raw)
-  } catch {
-    return new NextResponse('Invalid JSON', { status: 400 })
-  }
-
-  const db = createServiceClient()
+  if (signer === 'invalid') return new NextResponse('Invalid signature', { status: 401 })
+  if (!payload) return new NextResponse('Invalid JSON', { status: 400 })
 
   // Vercel recycles the lambda the moment we respond, so all work is awaited.
   for (const entry of payload.entry ?? []) {
     for (const change of entry.changes ?? []) {
       try {
-        await handleChange(db, change, started)
+        await handleChange(db, change, started, signer, String(entry.id ?? ''))
       } catch (e: any) {
         console.error('[wa-webhook] change failed', e)
         await db.from('whatsapp_webhook_events').insert({
@@ -122,13 +127,13 @@ export async function POST(request: Request) {
   return NextResponse.json({ received: true })
 }
 
-async function handleChange(db: any, change: any, started: number) {
+async function handleChange(db: any, change: any, started: number, signer: Signer, wabaId: string) {
   const value = change.value ?? {}
   const phoneNumberId = value.metadata?.phone_number_id
 
   // Template status updates arrive on a different field and carry no phone id.
   if (change.field === 'message_template_status_update') {
-    await handleTemplateStatus(db, value)
+    await handleTemplateStatus(db, value, signer, wabaId)
     return
   }
 
@@ -148,6 +153,7 @@ async function handleChange(db: any, change: any, started: number) {
   }
 
   const userId = config.user_id
+  if (!maySpeakFor(signer, userId)) return
 
   const { data: logRow } = await db
     .from('whatsapp_webhook_events')
@@ -445,7 +451,7 @@ async function markBroadcastReplied(db: any, userId: string, contactId: string) 
 
 /* ---------------------- template status update ---------------------- */
 
-async function handleTemplateStatus(db: any, value: any) {
+async function handleTemplateStatus(db: any, value: any, signer: Signer, wabaId: string) {
   const name = value.message_template_name
   const language = value.message_template_language
   const event = (value.event ?? '').toUpperCase()
@@ -455,13 +461,18 @@ async function handleTemplateStatus(db: any, value: any) {
     event === 'APPROVED' ? 'APPROVED' : event === 'REJECTED' ? 'REJECTED' : event === 'PAUSED' ? 'PAUSED' : null
   if (!status) return
 
+  // The same template name exists in more than one account.
+  const { data: owners } = await db.from('whatsapp_config').select('user_id').eq('waba_id', wabaId)
+  const users = (owners ?? []).map((o: any) => o.user_id).filter((id: string) => maySpeakFor(signer, id))
+  if (!users.length) return
+
   let query = db.from('message_templates').update({
     status,
     rejected_reason: value.reason ?? null,
     ...(status === 'APPROVED' ? { approved_at: new Date().toISOString() } : {}),
   })
 
-  query = query.eq('name', name)
+  query = query.eq('name', name).in('user_id', users)
   if (language) query = query.eq('language', language)
 
   const { data: updated } = await query.select('user_id, name')

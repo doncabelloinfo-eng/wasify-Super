@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server'
-import crypto from 'crypto'
 import { createServiceClient } from '@/lib/supabase/server'
-import { hmacBase64 } from '@/lib/crypto'
-import { configByStoreDomain } from '@/lib/shopify/admin'
+import { withToken } from '@/lib/shopify/admin'
+import { webhookSender } from '@/lib/shopify/app'
 import { startCodConfirmation, upsertOrderFromWebhook, refreshContactRollups } from '@/lib/engines/cod'
 import { upsertCheckoutFromWebhook, ensureCheckoutRecovery } from '@/lib/engines/recovery'
 import { logActivity, notify } from '@/lib/contacts'
@@ -14,12 +13,6 @@ import { cancelJobs } from '@/lib/b2b/jobs'
 import { handleB2bFulfillment, handleB2bOrder, handleCompanyApproved, handleCompanyContact } from '@/lib/b2b/orders'
 
 const CONSUMER_TOPICS = /^(orders|checkouts|carts|fulfillments|products|inventory_levels|customers)\//
-
-/** Tenant lookup that does not need a working token — GDPR topics only. */
-async function tenantByStoreDomain(db: any, domain: string): Promise<{ user_id: string } | null> {
-  const { data } = await db.from('shopify_config').select('user_id').eq('store_domain', domain).maybeSingle()
-  return data ?? null
-}
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -33,20 +26,25 @@ export async function POST(request: Request) {
   const topic = request.headers.get('x-shopify-topic') ?? ''
   const domain = request.headers.get('x-shopify-shop-domain') ?? ''
 
+  // The secret belongs to the app this store is connected with, so the store
+  // is looked up first. Nothing of the message is used before it is verified.
+  const db = createServiceClient()
+  const { data: row } = domain
+    ? await db.from('shopify_config').select('*').eq('store_domain', domain).maybeSingle()
+    : { data: null }
+
   // Fail closed for the same reason as the WhatsApp webhook: without the
   // secret we cannot tell a real Shopify delivery from a forged one.
-  const secret = process.env.SHOPIFY_CLIENT_SECRET
-  if (!secret) {
-    console.error('[shopify-webhook] SHOPIFY_CLIENT_SECRET is not set — refusing all webhook traffic')
+  const sender = webhookSender(row, raw, hmac)
+  if (sender === 'unconfigured') {
+    console.error('[shopify-webhook] no Shopify app secret is set — refusing all webhook traffic')
     return new NextResponse('Webhook signature verification is not configured', { status: 503 })
   }
-
-  const expected = hmacBase64(secret, raw)
-  const valid =
-    hmac.length === expected.length &&
-    crypto.timingSafeEqual(Buffer.from(hmac), Buffer.from(expected))
-
-  if (!valid) return new NextResponse('Invalid HMAC', { status: 401 })
+  if (sender === 'unknown') return new NextResponse('Invalid HMAC', { status: 401 })
+  // An app this store used before the current one. Its orders arrive a second
+  // time through the current app, and its uninstall must not end the connection
+  // or erase the store. What a customer asks about their own data still counts.
+  if (sender === 'previous' && !/^customers\/(redact|data_request)$/.test(topic)) return NextResponse.json({ received: true, skipped: 'sent by an app that is no longer connected' })
 
   let payload: any
   try {
@@ -55,15 +53,13 @@ export async function POST(request: Request) {
     return new NextResponse('Invalid JSON', { status: 400 })
   }
 
-  const db = createServiceClient()
-
-  // configByStoreDomain() returns null unless a usable ACCESS TOKEN decrypts,
+  // withToken() returns null unless a usable ACCESS TOKEN decrypts,
   // which is right for every topic that calls back into Shopify. The GDPR
   // topics are the exception: shop/redact is delivered ~48 hours AFTER the app
   // is uninstalled, and app/uninstalled has already nulled the token by then.
   // Resolving those by domain alone is what makes erasure actually happen.
   const isCompliance = (COMPLIANCE_TOPICS as readonly string[]).includes(topic)
-  const config = isCompliance ? await tenantByStoreDomain(db, domain) : await configByStoreDomain(domain)
+  const config = isCompliance ? row : await withToken(row)
 
   // An order or a parcel of a B2B lead matters whatever the switch below says.
   if (config && !isCompliance) {
@@ -225,7 +221,7 @@ async function handleTopic(db: any, config: any, topic: string, payload: any) {
     }
 
     /* -------------------------- GDPR compliance ------------------------ */
-    // Configured in the Partner Dashboard, not registered through the Admin
+    // Set in shopify.app.toml, not registered through the Admin
     // API — see COMPLIANCE_TOPICS in lib/shopify/webhooks.ts.
 
     case 'shop/redact': {

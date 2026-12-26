@@ -97,122 +97,103 @@ misconfigured job diagnoses itself.
 
 ---
 
-## Step 3 — Meta / WhatsApp
+## Step 3 — Meta app and token
 
-You need one value here: `META_APP_SECRET`.
+One Meta app in your own business portfolio and one **System User token** cover
+WhatsApp, lead forms and lead quality. Nothing from Meta has to go into Vercel:
+everything is pasted in **Integrations → Meta** (Step 7) and saved encrypted.
 
-1. [developers.facebook.com/apps](https://developers.facebook.com/apps) → your app
-   (or **Create App** → type **Business**)
-2. Left sidebar → **App settings → Basic**
-3. **App Secret** → **Show** → copy it
+**a) The app**
 
-That is the only Meta value that goes in Vercel. The Phone Number ID, WABA ID
-and access token are entered **inside Wasify** (Integrations screen) after
-deploy, because they are encrypted and stored per account.
+1. [developers.facebook.com/apps](https://developers.facebook.com/apps) → your
+   app, or **Create app** inside your own business portfolio.
+2. **Use cases** → the app needs three: WhatsApp, the one for lead ads and
+   Pages, and the Marketing API. Add the permissions that the card in
+   Integrations lists (it has a copy button).
+3. **App settings → Basic** → note the **App ID** and the **App secret**.
+4. **Publish** the app. Until then Meta only sends test leads, never real ones.
+
+**b) The System User token**
+
+1. [business.facebook.com/settings](https://business.facebook.com/settings) →
+   check the business name at the top → **Users → System users** → choose one
+   or **Add** (role Admin).
+2. **Assign assets** → the app, the Page, the WhatsApp account and the dataset,
+   each with full control.
+3. **Generate token** → choose the app → end date **Never** → tick the same
+   permissions → copy the token straight into Integrations.
 
 ---
 
-## Step 4 — Shopify *(skip if you are not using Shopify yet)*
+## Step 4 — Shopify app *(skip if you are not using Shopify)*
 
-Skip this whole step if Shopify is not connected yet — every other feature
-works without it.
+The method: a **custom app of the Partner organization**, made in the **Dev
+Dashboard**, with **custom distribution**, not embedded. Not a legacy custom app
+from the store admin, not a pasted `shpat_` token: on the Basic plan an app
+that belongs to the store's own organization cannot read customer names, email
+addresses and phone numbers.
 
-### 4a. Copy the credentials
+### 4a. Create the app and its version
 
-[partners.shopify.com](https://partners.shopify.com) → **Apps** → your app
-(or **Create app → Create app manually**) → **Configuration → Client credentials**
-
-| Copy this | Into this variable |
-|---|---|
-| Client ID (older UI: *API key*) | `SHOPIFY_CLIENT_ID` |
-| Client secret (older UI: *API secret key*) | `SHOPIFY_CLIENT_SECRET` |
-
-### 4b. App settings — the exact values
-
-In the Partner Dashboard, **Configuration** (or **Create version**):
-
-| Field | Value | Why |
-|---|---|---|
-| **App URL** | `https://YOUR-APP.vercel.app` | Not `https://example.com`. Where Shopify sends merchants. |
-| **Embed app in Shopify admin** | ☐ **UNCHECKED** | Wasify is a standalone app at its own domain with its own login. Embedded apps run in an iframe inside Shopify admin and need App Bridge and session tokens — and the session cookies this app sets are blocked in that third-party iframe, so ticking this breaks sign-in. |
-| **Preferences URL** | leave empty | Optional; only used by embedded apps. |
-| **Webhooks API version** | `2026-04` | Must match `SHOPIFY_API_VERSION` in `src/lib/shopify/admin.ts`, or a payload can arrive in a shape the parsers were not written against. |
-| **Use legacy install flow** | ☐ **UNCHECKED** | Leave Shopify managed installation on — it is the recommended path, and scopes come from the list below. |
-| **Redirect URLs** | `https://YOUR-APP.vercel.app/api/shopify/callback` | **The single most common blocker.** Empty here means OAuth fails with *"redirect_uri is not whitelisted"*. Must match exactly — a trailing slash breaks it. It has to equal `NEXT_PUBLIC_SITE_URL` + `/api/shopify/callback`: `/api/health` prints that exact string under `shopify.redirectUrl`, and so does the Connect-store dialog. Copy it from there rather than typing it. |
-
-### 4c. Scopes — copy this line exactly
-
-Paste into **API access → Scopes**, as one comma-separated line with no spaces:
-
-```
-read_customers,write_customers,read_orders,write_orders,read_checkouts,read_fulfillments,read_products,read_discounts,write_discounts
-```
-
-Leave **Optional scopes** empty.
-
-This must match `SHOPIFY_SCOPES` in `src/lib/shopify/admin.ts`. What each one
-is for:
-
-| Scope | Without it |
-|---|---|
-| `read_customers` | Orders and carts mirror with no customer name or email |
-| `write_customers` | Back-in-stock signups are not mirrored into Shopify as customer + `bis-*` tags — Flow's "Customer tags added" trigger never fires. Also needs **Protected Customer Data Level 2** approval (Partner Dashboard → API access → Protected customer data — request it FIRST, approval is not instant). |
-| `read_orders` | No `orders/*` **and no `checkouts/*` webhooks** — Shopify gates the checkout topics on `read_orders`, not on `read_checkouts` |
-| `write_orders` | COD tags never applied — no "COD Pending" → "COD Confirmed" in Shopify |
-| `read_checkouts` | The abandoned-cart backfill cannot read checkout history |
-| `read_fulfillments` | No `fulfillments/*` webhooks — no tracking numbers on the contact drawer |
-| `read_products` | The Catalog screen stays empty |
-| `read_discounts` | Cannot read existing discounts |
-| `write_discounts` | Cart recovery sends **without** a discount code — quietly, by design, since a code failure must never block the reminder |
-
-Two scopes are deliberately **not** requested, and should be removed if a
-previous version added them: `read_product_listings` (for sales channels) and
-`read_validations` (for checkout functions). Wasify is neither, and every extra
-scope is one more thing the merchant sees at install time.
-
-> Shopify refuses to register a webhook whose scope was not granted, and it
-> does so **quietly at connect time**. The feature then simply never fires. A
-> test in this repo pins every topic to the scope Shopify gates it on, so the
-> two lists cannot drift.
-
-### 4d. Compliance webhooks — set these in the dashboard, not in code
-
-The three GDPR topics are **not** in the Admin API's topic list. Wasify cannot
-register them for you: posting one is rejected with *"Could not find the
-webhook topic shop/redact"*. Shopify only accepts them from the Partner
-Dashboard.
-
-**Configuration → Compliance webhooks** — put the same URL in all three:
+[dev.shopify.com/dashboard](https://dev.shopify.com/dashboard) → choose the
+Partner organization → **Create app** (or open the existing one) → **Versions →
+Create version**. **Integrations → Shopify** has a copy button for each value:
 
 | Field | Value |
 |---|---|
-| Customer data request endpoint | `https://YOUR-APP.vercel.app/api/shopify/webhook` |
-| Customer data erasure endpoint | `https://YOUR-APP.vercel.app/api/shopify/webhook` |
-| Shop data erasure endpoint | `https://YOUR-APP.vercel.app/api/shopify/webhook` |
+| **App URL** | `https://YOUR-APP.vercel.app/api/shopify/install` |
+| **Embed app in Shopify admin** | ☐ off. The sign-in cookies are blocked inside that frame. |
+| **Webhooks API version** | `2026-04`, the same as `SHOPIFY_API_VERSION` in `src/lib/shopify/admin.ts` |
+| **Scopes** | the line from the card, see below |
+| **Optional scopes** | empty |
+| **Use legacy install flow** | ☐ off |
+| **Redirect URLs** | `https://YOUR-APP.vercel.app/api/shopify/callback`, character for character, no slash at the end |
 
-Wasify already handles all three at that endpoint: an erasure deletes the
-contact and their mirrored orders and carts, a shop erasure drops the whole
-mirror, and a data request raises a notification (Shopify requires you to send
-the data to the customer yourself, within 30 days).
+Press **Release**.
 
-Mandatory only if you publish the app to the App Store. For a store you own,
-the connection works without them — the other eight webhooks register
-automatically.
+### 4b. Scopes
 
-> `shop/redact` arrives roughly 48 hours **after** the app is uninstalled, when
-> the access token has already been cleared. Wasify resolves the store by
-> domain for these topics specifically, so erasure still runs.
+```
+read_customers,write_customers,read_orders,write_orders,read_fulfillments,read_products,read_discounts,write_discounts,read_metaobjects
+```
+
+This is `SHOPIFY_SCOPES` in `src/lib/shopify/admin.ts`, where each one is
+listed with its reason. Carts and the `checkouts/*` news need `read_orders`;
+`read_checkouts` was asked for earlier and is not used by anything.
+
+### 4c. Customer data
+
+**API access → Protected customer data access**: the app needs customer data
+plus the fields name, email, address and phone. Custom distribution needs no
+review for it. The test in Integrations reads one customer and says in plain
+words when Shopify still blocks a field.
+
+### 4d. Install and connect
+
+1. **Settings → Credentials** → paste Client ID and Client secret in
+   **Integrations → Shopify**, press **Save keys**.
+2. **Distribution → Custom distribution** → enter the store → open the install
+   link. Shopify brings you back here, you sign in if needed, and the
+   connection finishes by itself: news is switched on, products are copied and
+   one customer is read as a test.
+3. Already installed? Press **Connect** instead of using the link.
+
+New keys wait next to the old ones until Shopify has accepted them, so a wrong
+paste never breaks a running connection.
 
 ### 4e. After changing scopes
 
-Widening scopes does **not** apply to already-installed stores. Existing tokens
-keep their old scopes until the merchant re-approves, so:
+Release a new version, then press **Connect** once more and approve. Until then
+the store keeps the old permissions, and the test names what is missing.
 
-1. **Release** the new version in the Partner Dashboard.
-2. In Wasify: **Integrations → Shopify → Reconnect**, and approve the new list.
+### 4f. Network policy (from 1 January 2027)
 
-The Catalog screen shows a reconnect banner when `write_discounts` is missing,
-which is the usual symptom of a version released but never re-approved.
+From 1 January 2027, 23:59 ET, an organization in which one app has no enforced
+network policy cannot install its custom apps on other stores. Existing
+installs keep working. **Dev Dashboard → Organization settings → Network
+policies** → one policy per app → allow the cloud provider **AWS**, service
+**EC2**, and the region that the card in Integrations names. Do it after the
+connection works; a 403 in the test afterwards means the region is wrong.
 
 ---
 
@@ -228,10 +209,9 @@ Import the repo, then **Settings → Environment Variables**. Add all of these t
 | `SUPABASE_SERVICE_ROLE_KEY` | Step 1d — service_role / secret | Yes |
 | `ENCRYPTION_KEY` | Step 2 — `openssl rand -hex 32` | Yes |
 | `CRON_SECRET` **or** `AUTOMATION_CRON_SECRET` | Step 2 — you invent it (`openssl rand -hex 24`). Set one; each uses a different header. | Yes |
-| `META_APP_SECRET` | Step 3 — Meta App settings → Basic | Yes |
+| `META_APP_ID`, `META_APP_SECRET` | Step 3 — only a fallback for what is saved in Integrations → Meta. Setups that already use them keep working. | No |
 | `NEXT_PUBLIC_SITE_URL` | **This** project's Vercel domain — see the warning below | Yes |
-| `SHOPIFY_CLIENT_ID` | Step 4 — Client ID | Only for Shopify |
-| `SHOPIFY_CLIENT_SECRET` | Step 4 — Client secret | Only for Shopify |
+| `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET` | Step 4 — only a fallback for what is saved in Integrations → Shopify. | No |
 
 **Four traps with `NEXT_PUBLIC_SITE_URL`:**
 
@@ -410,23 +390,6 @@ curl -i -H "x-cron-secret: YOUR_SECRET" \
   https://YOUR-APP.vercel.app/api/cron/tick
 ```
 
-### ⚠️ Your existing cron jobs point at the old app
-
-Your cron-job.org dashboard currently calls:
-
-```
-https://wasify-one.vercel.app/api/cod/cron           ← OLD app + OLD routes
-https://wasify-one.vercel.app/api/shopify/cron/sync  ← OLD app + OLD routes
-```
-
-This rebuild consolidated those into `/api/cron/tick` and `/api/cron/daily`.
-**Update both URLs**, or the new app's timers will never fire while the jobs
-keep reporting `200 OK` from the old deployment.
-
-Also: those jobs are currently running about **once a minute**. Every 15 minutes
-is enough — the reminder stages are 45 min / 24 h / 48 h, so a minute-level
-cadence just burns Vercel invocations for no benefit.
-
 ### Notes
 
 - **Every 15 minutes is the recommended floor.** More often is harmless (every
@@ -439,38 +402,41 @@ cadence just burns Vercel invocations for no benefit.
 
 ---
 
-## Step 7 — Connect WhatsApp
+## Step 7 — Connect Meta
 
-In the app: **Integrations → WhatsApp Cloud API → Connect**.
+**Integrations → Meta**. The card leads through it:
 
-1. **Phone number ID** and **WhatsApp Business Account ID** — Meta App
-   Dashboard → **WhatsApp → API Setup**. Both are shown on that page.
-2. **Permanent access token** — same page. A temporary token expires in 24
-   hours; for production create a System User token:
-   Business Settings → Users → System Users → Add → assign your app with
-   `whatsapp_business_messaging` and `whatsapp_business_management` →
-   Generate token → choose **Never expire**.
-3. Press **Generate** next to *Webhook verify token* and copy the value shown.
-4. In Meta → **WhatsApp → Configuration → Edit**:
-   - Callback URL: `https://YOUR-APP.vercel.app/api/whatsapp/webhook`
-   - Verify token: the value from step 3
-   - **Verify and save**, then **Manage** → subscribe to **messages**
-5. Back in Wasify: **Run diagnostics**. It makes live Graph API calls and names
-   whatever is wrong.
-6. **Send test** — enter your own WhatsApp number.
+1. Paste **App ID**, **App secret** and **System User token** → **Save and
+   check**. It says when the token ends and names every missing permission.
+2. **Find my accounts** → choose the WhatsApp number, the Page and the dataset,
+   and press **Use this** for each. If one is not listed, choose *Type the ID
+   myself*. Each is tested first and saved only if it works. The Page news and
+   the WhatsApp account are subscribed by the app.
+3. The one step that Meta leaves to a person: app → **Use cases → WhatsApp →
+   Customize → Production setup → Configure webhooks** → paste **Callback URL**
+   and **Verify token** from the card → **Verify and save** → switch on
+   **messages**.
+4. **Test everything**. Every line is green or says what to do.
+5. **Send test message** to your own number. Write to the business number from
+   it first: outside the 24-hour window Meta accepts templates only.
 
-> Message yourself from that number first. Outside the 24-hour window Meta only
-> accepts template messages, so a free-text test will be refused until the
-> customer has written to you.
+**The number is never registered or moved by itself.** While other software
+still sends from it, leave *Register the number* alone: it ends the connection
+of the other software at once.
+
+**Real leads.** Meta's testing tool
+([Lead Ads Testing Tool](https://developers.facebook.com/tools/lead-ads-testing))
+only proves the connection. The real proof is a lead from a person who has **no
+role** on the app, sent through a published form after the app is published. If
+that lead arrives by the 15-minute check but not at once, the Page news is not
+delivered; if it does not arrive at all, a permission is missing. Receiving
+leads is switched on in **Leads → Setup**.
 
 ---
 
-## Step 8 — Connect Shopify
+## Step 8 — Shopify features
 
-**Integrations → Shopify → Connect store** → enter `your-store.myshopify.com`
-→ approve.
-
-Webhooks are registered automatically on the way back. Then:
+The store itself is connected in Step 4d. Then, if you use them:
 
 - **Integrations → COD order confirmation → Configure** — turn it on, pick your
   approved templates, set the reminder hours.
@@ -598,7 +564,7 @@ button is reported as a configuration error rather than a wall of failures.
 
 ### Testing it without waiting
 
-**Integrations → Shopify → Test recovery** lists your recent abandoned
+**Integrations → Shopify → Test cart reminder** lists your recent abandoned
 checkouts and fires reminder 1, 2 or 3 at one of them immediately — the same
 template, cart link and discount the timer would use, so a pass means the real
 thing works.
@@ -628,22 +594,22 @@ customer's locale.
 | Everything looks fine but nothing reaches the app | The URL points at a different project. Check `NEXT_PUBLIC_SITE_URL` and your cron jobs against **Settings → Domains** for *this* project. |
 | Deploy fails: *maxDuration must be between 1 and 60* | The cron and import routes declare 300s, which needs Vercel **Pro**. On Hobby, lower them to 60. |
 | Vercel crons run but every one is `401` | Vercel authenticates with `Authorization: Bearer <CRON_SECRET>` and only when a variable named exactly `CRON_SECRET` exists. `AUTOMATION_CRON_SECRET` alone does not cover the built-in crons — add `CRON_SECRET` and redeploy. |
-| Deploy fails: *`vercel.json` schema validation failed … should NOT have additional property* | Vercel rejects any key it does not recognise, including comment-style keys like `_note`. JSON has no comments. This repo ships **no `vercel.json`** at all — Next.js needs none. Delete the file or strip the offending key. |
-| WhatsApp webhook returns `503` | `META_APP_SECRET` is not set. This is deliberate: an unverified webhook would let anyone who knows the URL inject messages into your inbox. |
-| Webhook verification fails in Meta | The verify token does not match. Press **Generate** in Wasify again and re-paste. |
-| Shopify OAuth: *"redirect_uri is not whitelisted"* | Read the `redirect_uri=` in the failing URL's address bar — it is exactly what Shopify was asked to accept. If it says `your-app.vercel.app`, `NEXT_PUBLIC_SITE_URL` is still the example value (Step 5). Otherwise **Redirect URLs** in the Partner Dashboard is empty or does not match it character-for-character — including the trailing slash. Both sides must agree. See Step 4b. |
+| Deploy fails: *`vercel.json` schema validation failed … should NOT have additional property* | Vercel rejects any key it does not recognise, including comment-style keys like `_note`. JSON has no comments. Strip the offending key. |
+| WhatsApp webhook returns `503` | No App secret is known. Save it in **Integrations → Meta** (or set `META_APP_SECRET`). This is deliberate: an unverified webhook would let anyone who knows the URL inject messages into your inbox. |
+| WhatsApp webhook returns `401` | The App secret belongs to another Meta app than the one that sends the news. |
+| Webhook verification fails in Meta | The verify token does not match. Copy it again from **Integrations → Meta**, step 4. |
+| Shopify OAuth: *"redirect_uri is not whitelisted"* | Read the `redirect_uri=` in the failing URL's address bar — it is exactly what Shopify was asked to accept. If it says `your-app.vercel.app`, `NEXT_PUBLIC_SITE_URL` is still the example value (Step 5). Otherwise **Redirect URLs** in the app version is empty or does not match it character-for-character — including the trailing slash. Both sides must agree. See Step 4a. |
 | Shopify returns to `/api/shopify/callback` and the page shows **HTTP ERROR 500** | The OAuth handshake worked — the failure is storing the result. Almost always `ENCRYPTION_KEY` or `SUPABASE_SERVICE_ROLE_KEY` missing from Vercel. The callback now redirects back to Integrations with the variable named instead of a blank 500; `/api/health` reports the same thing. |
-| *"Could not find the webhook topic shop/redact"* | The three GDPR topics cannot be registered through the Admin API — they are dashboard-only. Wasify no longer tries; set them under **Configuration → Compliance webhooks** instead (Step 4d). |
-| Webhooks say **Not registered** but some clearly work | Fixed: one rejected topic used to abort the whole loop. The card now says how many of the eight registered and names the ones that did not. |
+| Shopify answers `403` to everything | The network policy of the app does not allow this server. See Step 4f. |
 | Scopes list looks short — no `read_orders` or `read_discounts` | Expected. Shopify collapses an implied read scope into its write counterpart, so `write_orders` covers `read_orders` and `write_discounts` covers `read_discounts`. |
 | Orders appear but products and abandoned carts stay at 0 | Was the REST Admin API, which Shopify closed to apps created after 1 April 2025 — orders still arrived because they come in on a webhook, while everything needing a backfill returned nothing, silently. The backfill is GraphQL now, and **Sync now** reports the real error instead of a cheerful zero. |
-| Shopify connects, but no orders or carts arrive | A webhook could not be registered because its scope was missing. Check Step 4c — `checkouts/*` needs `read_orders`, `fulfillments/*` needs `read_fulfillments`. Then Release the version and **Reconnect**. |
+| Shopify connects, but no orders or carts arrive | A webhook could not be registered because its scope was missing. **Test Shopify** names it. Release a version with the scope (Step 4b), then press **Connect** again. |
 | Cart reminders fail with *#132012* | Usually the template's button is **Static**. Cart recovery needs a **Dynamic** URL button — Meta substitutes only a suffix onto the base URL. See Step 8. Also check every `{{n}}` is mapped to a value. |
 | Cart reminder link goes to the home page, cart empty | Same cause: a static button URL. The customer's checkout link is passed as the button's suffix, which only a dynamic button accepts. |
-| Cart reminders send with no discount code | `write_discounts` was not granted. Release the version, then Integrations → Shopify → Reconnect. |
+| Cart reminders send with no discount code | `write_discounts` was not granted. Release the version, then press **Connect** in Integrations → Shopify. |
 | Shopify admin shows the app in a frame and login loops | **Embed app in Shopify admin** is ticked. Untick it — this app is not embedded, and its cookies are blocked inside that iframe. |
 | Cron returns `401` | Usually the wrong header for the variable you set: `CRON_SECRET` needs `Authorization: Bearer <secret>`, `AUTOMATION_CRON_SECRET` needs `x-cron-secret: <secret>`. The `401` body names the right one. |
-| Cart reminders never send | Recovery not enabled, no template set for that stage, or the cron job still points at the old app's URL. |
+| Cart reminders never send | Recovery not enabled, no template set for that stage, or no cron job runs (Step 6). |
 | Templates will not send | Only **Approved** templates can be sent. Press **Sync from Meta** on the Templates screen. |
 | Login says *"Invalid login credentials"* right after signup | Email confirmation is on — check your inbox, or turn it off in Supabase → Authentication → Providers → Email. |
 

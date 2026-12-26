@@ -1,8 +1,7 @@
 import { withAuth, jsonBody, badRequest } from '@/lib/api'
-import { encrypt, randomToken } from '@/lib/crypto'
+import { encrypt } from '@/lib/crypto'
 import { canPersistTokens } from '@/lib/config'
 import { getB2bConfig, secretOf } from '@/lib/b2b/config'
-import { graphFetch } from '@/lib/whatsapp/graph'
 import { agentConfigured, agentModel } from '@/lib/ai/agent'
 import { templateDrafts } from '@/lib/b2b/facts'
 import { sanitizePhone, isValidPhone } from '@/lib/phone'
@@ -14,9 +13,10 @@ import { registerShopifyWebhooks } from '@/lib/shopify/webhooks'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-const SECRETS = ['page_access_token', 'capi_access_token', 'email_api_key', 'email_webhook_secret'] as const
+// The Page, the dataset and their tokens come from Integrations > Meta alone.
+const SECRETS = ['email_api_key', 'email_webhook_secret'] as const
 const SWITCHES = ['intake_enabled', 'first_message_enabled', 'followups_enabled', 'shopify_sync_enabled', 'capi_enabled', 'email_enabled', 'email_fallback_enabled', 'company_request_enabled'] as const
-const TEXTS = ['page_id', 'dataset_id', 'price_list_id', 'email_from_name'] as const
+const TEXTS = ['price_list_id', 'email_from_name'] as const
 
 /** What the flow sent in the last 7 days and how far it got, per channel. */
 async function flowStats(supabase: any) {
@@ -54,10 +54,7 @@ async function view(supabase: any, userId: string) {
       has_capi_token: !!capi_access_token,
       has_email_key: !!email_api_key,
       has_email_secret: !!email_webhook_secret,
-      // Not a secret worth hiding: it only proves to Meta that this URL is ours.
-      verify_token: secretOf(verify_token),
     },
-    webhook_url: `${siteUrl() ?? ''}/api/meta/webhook`,
     email_webhook_url: `${siteUrl() ?? ''}/api/email/webhook?t=${userId}`,
     stats,
     templates: names.map((name) => ({ name, status: status.get(name) ?? 'MISSING' })),
@@ -111,8 +108,8 @@ export async function PATCH(request: Request) {
     }
 
     const next = { ...current, ...patch }
-    if (patch.intake_enabled && (!next.page_id || !next.page_access_token)) badRequest('Save the Page ID and its access token first')
-    if (patch.capi_enabled && (!next.dataset_id || !next.capi_access_token)) badRequest('Save the dataset ID and its access token first')
+    if (patch.intake_enabled && (!next.page_id || !next.page_access_token)) badRequest('Choose the Page in Integrations first')
+    if (patch.capi_enabled && (!next.dataset_id || !next.capi_access_token)) badRequest('Choose the dataset in Integrations first')
     if (next.email_enabled && (!next.email_address || !next.email_api_key)) {
       if (patch.email_enabled) badRequest('Save the sender address and the Resend key first')
       patch.email_enabled = false
@@ -120,7 +117,6 @@ export async function PATCH(request: Request) {
     if (patch.email_fallback_enabled && !next.email_enabled) badRequest('Switch email on first')
     const shop = patch.company_request_enabled ? await getShopifyConfig(userId) : null
     if (patch.company_request_enabled && !shop) badRequest('Connect Shopify first')
-    if (!current.verify_token) patch.verify_token = encrypt(randomToken(16))
 
     const { error } = await supabase.from('b2b_config').upsert({ user_id: userId, ...patch }, { onConflict: 'user_id' })
     if (error) badRequest(error.code === '23505' ? 'That Page is already connected to another account' : error.message)
@@ -135,31 +131,5 @@ export async function PATCH(request: Request) {
       if (missing.length) warning = `Saved. Shopify refused the live news about accounts (${missing[0].error}), so approvals are checked every 15 minutes instead.`
     }
     return { ...(await view(supabase, userId)), warning }
-  })
-}
-
-/** Check the Page token and subscribe the Page to new leads. */
-export async function POST() {
-  return withAuth(async ({ supabase, userId }) => {
-    const config = await getB2bConfig(supabase, userId)
-    const token = secretOf(config.page_access_token)
-    if (!config.page_id || !token) badRequest('Save the Page ID and its access token first')
-
-    const page = await graphFetch<{ id: string; name: string }>(config.page_id!, token!, { query: { fields: 'id,name' } })
-    if (!page.ok) badRequest(`Meta refused the Page: ${page.error.message}`)
-    const forms = await graphFetch<{ data: Array<{ id: string; name: string; status: string }> }>(`${config.page_id}/leadgen_forms`, token!, {
-      query: { fields: 'id,name,status', limit: '50' },
-    })
-    if (!forms.ok) badRequest(`The token opens the Page but cannot read its forms: ${forms.error.message}`)
-    const subscribed = await graphFetch(`${config.page_id}/subscribed_apps`, token!, { method: 'POST', query: { subscribed_fields: 'leadgen' } })
-
-    await supabase.from('b2b_config').update({ page_name: page.data.name, last_error: null }).eq('user_id', userId)
-    return {
-      page: page.data.name,
-      forms: forms.data.data.map((f) => ({ name: f.name, status: f.status })),
-      // Without this the 15-minute check still brings every lead in, later.
-      subscribed: subscribed.ok,
-      ...(subscribed.ok ? {} : { warning: subscribed.error.message }),
-    }
   })
 }

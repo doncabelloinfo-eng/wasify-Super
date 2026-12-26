@@ -1,15 +1,19 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { cookies } from 'next/headers'
-import crypto from 'crypto'
 import { createServiceClient } from '@/lib/supabase/server'
-import { encrypt, safeEqual } from '@/lib/crypto'
-import { adminGraphql, SHOPIFY_SCOPES } from '@/lib/shopify/admin'
+import { safeEqual } from '@/lib/crypto'
+import { isMissingColumn } from '@/lib/checks'
+import { adminGraphql, requestToken, SHOPIFY_SCOPES, tokenColumns } from '@/lib/shopify/admin'
+import { appToConnect, validQueryHmac } from '@/lib/shopify/app'
+import { shopifyRefusal } from '@/lib/shopify/check'
+import { syncProducts } from '@/lib/shopify/sync'
 import { normalizeShopDomain } from '../connect/route'
 import { registerShopifyWebhooks } from '@/lib/shopify/webhooks'
 import { canPersistTokens } from '@/lib/config'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+export const maxDuration = 60
 
 /**
  * OAuth callback. Order matters:
@@ -18,6 +22,7 @@ export const dynamic = 'force-dynamic'
  *   3. token exchange
  *   4. live shop query (proves the token actually works)
  *   5. persist encrypted + register webhooks
+ *   6. fetch the products, after the person is already back on the screen
  */
 export async function GET(request: Request) {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? new URL(request.url).origin
@@ -51,43 +56,25 @@ async function handle(request: Request, siteUrl: string, fail: (reason: string) 
   if (!expectedState || !safeEqual(state, expectedState)) return fail('Invalid state — please retry')
   if (!userId) return fail('Session expired — sign in and retry')
 
-  /* ---------------------------- HMAC check ---------------------------- */
-  const secret = process.env.SHOPIFY_CLIENT_SECRET
-  if (!secret) return fail('SHOPIFY_CLIENT_SECRET is not configured')
-
-  const message = [...url.searchParams.entries()]
-    .filter(([k]) => k !== 'hmac' && k !== 'signature')
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `${k}=${v}`)
-    .join('&')
-
-  const digest = crypto.createHmac('sha256', secret).update(message).digest('hex')
-  if (!safeEqual(digest, hmac)) return fail('HMAC verification failed')
-
   /* --------------------- can we even store the result? ---------------- */
   // Deliberately before the exchange: `code` is single-use, so discovering a
   // missing ENCRYPTION_KEY *after* spending it would force a pointless retry.
   const persist = canPersistTokens()
   if (!persist.ok) return fail(persist.message)
 
-  /* -------------------------- token exchange -------------------------- */
-  let tokenJson: { access_token: string; scope?: string; expires_in?: number; refresh_token?: string }
-  try {
-    const res = await fetch(`https://${shop}/admin/oauth/access_token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        client_id: process.env.SHOPIFY_CLIENT_ID,
-        client_secret: secret,
-        code,
-      }),
-      cache: 'no-store',
-    })
-    if (!res.ok) return fail(`Token exchange failed (${res.status})`)
-    tokenJson = await res.json()
-  } catch (e: any) {
-    return fail(`Token exchange error: ${e?.message ?? e}`)
+  /* ---------------------------- HMAC check ---------------------------- */
+  const db = createServiceClient()
+  const { data: row } = await db.from('shopify_config').select('*').eq('user_id', userId).maybeSingle()
+  const app = appToConnect(row)
+  if (!app) return fail('The Client ID and Client secret of the Shopify app are not saved')
+  if (!validQueryHmac(url.searchParams, app.clientSecret)) {
+    return fail('The saved Client secret does not belong to this app. Copy it again from Dev Dashboard > your app > Settings > Credentials, save it and press Connect.')
   }
+
+  /* -------------------------- token exchange -------------------------- */
+  const answer = await requestToken(shop, app, { code })
+  if (!answer.ok) return fail(`Shopify did not hand over the connection (${answer.error}). Press Connect once more.`)
+  const tokenJson = answer.json
 
   /* ----------------------- validate against Shopify ------------------- */
   const shopInfo = await adminGraphql<{ shop: { name: string; id: string; currencyCode: string; ianaTimezone: string } }>(
@@ -96,11 +83,12 @@ async function handle(request: Request, siteUrl: string, fail: (reason: string) 
     `{ shop { name id currencyCode ianaTimezone } }`
   )
 
-  if (!shopInfo.ok) return fail('Could not read the store with the new token')
+  if (!shopInfo.ok) {
+    const why = shopifyRefusal(shopInfo)
+    return fail(`Shopify approved the app, but the store cannot be read. ${why.detail} ${why.fix}`)
+  }
 
   /* ------------------------------ persist ----------------------------- */
-  const db = createServiceClient()
-
   // store_domain is UNIQUE: refuse to steal a store already bound elsewhere.
   const { data: owner } = await db
     .from('shopify_config')
@@ -112,24 +100,32 @@ async function handle(request: Request, siteUrl: string, fail: (reason: string) 
     return fail('That store is already connected to a different account')
   }
 
-  const { error } = await db.from('shopify_config').upsert(
+  const { refresh_token_expires_at, ...tokens } = tokenColumns(tokenJson)
+  const save = (extra: Record<string, unknown>) => db.from('shopify_config').upsert(
     {
+      ...extra,
       user_id: userId,
       store_domain: shop,
       store_name: shopInfo.data.shop.name,
       store_currency: shopInfo.data.shop.currencyCode,
       store_timezone: shopInfo.data.shop.ianaTimezone,
-      access_token: encrypt(tokenJson.access_token),
-      refresh_token: tokenJson.refresh_token ? encrypt(tokenJson.refresh_token) : null,
-      token_expires_at: tokenJson.expires_in
-        ? new Date(Date.now() + tokenJson.expires_in * 1000).toISOString()
-        : null,
+      ...tokens,
       scopes: tokenJson.scope ?? SHOPIFY_SCOPES.join(','),
       connection_status: 'connected',
       connection_error: null,
     },
     { onConflict: 'user_id' }
   )
+
+  // Now the new app is the connected one, and its keys stop waiting.
+  let { error } = await save({
+    refresh_token_expires_at: refresh_token_expires_at ?? null,
+    ...(app.source === 'pending'
+      ? { client_id: row.pending_client_id, client_secret: row.pending_client_secret, pending_client_id: null, pending_client_secret: null }
+      : {}),
+  })
+  // A database without those columns can only have the app of the environment.
+  if (isMissingColumn(error)) ({ error } = await save({}))
 
   if (error) return fail(`Could not save the connection: ${error.message}`)
 
@@ -156,6 +152,11 @@ async function handle(request: Request, siteUrl: string, fail: (reason: string) 
       .update({ webhooks_registered: false, connection_error: `Webhook registration failed: ${e?.message ?? e}` })
       .eq('user_id', userId)
   }
+
+  after(async () => {
+    const { data: config } = await db.from('shopify_config').select('*').eq('user_id', userId).maybeSingle()
+    if (config) await syncProducts(db, { ...config, token: tokenJson.access_token }, { budgetMs: 40_000 })
+  })
 
   jar.delete('shopify_oauth_state')
   jar.delete('shopify_oauth_user')

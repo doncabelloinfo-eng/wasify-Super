@@ -1,6 +1,7 @@
 import { NextResponse, after } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
-import { hmacHex, safeEqual } from '@/lib/crypto'
+import { safeEqual } from '@/lib/crypto'
+import { maySpeakFor, webhookSigner } from '@/lib/meta/app'
 import { notify } from '@/lib/contacts'
 import { getB2bConfig, secretOf } from '@/lib/b2b/config'
 import { fetchAndSaveLead } from '@/lib/b2b/leads'
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 120
 
 /**
- * Meta Lead Ads → Wasify. Separate from the WhatsApp webhook: this one is
+ * Meta Lead Ads → Leadnest. Separate from the WhatsApp webhook: this one is
  * subscribed to a PAGE, and finds its tenant by Page ID.
  */
 
@@ -30,31 +31,40 @@ export async function GET(request: Request) {
   return known ? new NextResponse(challenge, { status: 200 }) : new NextResponse('Forbidden', { status: 403 })
 }
 
+/** The accounts whose Page a delivery names, with the secret of their own Meta app. */
+async function accountsIn(db: any, payload: any): Promise<any[]> {
+  const entries: any[] = Array.isArray(payload?.entry) ? payload.entry : []
+  const pages = entries.flatMap((e) => [e?.id, ...(Array.isArray(e?.changes) ? e.changes : []).map((c: any) => c?.value?.page_id)])
+  const ids = [...new Set(pages.map(String))].filter((id) => /^\d{5,20}$/.test(id)).slice(0, 50)
+  const { data: owners } = await db.from('b2b_config').select('user_id').in('page_id', ids)
+  const { data } = await db.from('whatsapp_config').select('user_id, app_secret').in('user_id', (owners ?? []).map((o: any) => o.user_id))
+  return data ?? []
+}
+
 export async function POST(request: Request) {
   const raw = await request.text()
-  const appSecret = process.env.META_APP_SECRET
-  if (!appSecret) {
-    console.error('[meta-webhook] META_APP_SECRET is not set — refusing all webhook traffic')
-    return new NextResponse('Webhook signature verification is not configured', { status: 503 })
-  }
-  if (!safeEqual(request.headers.get('x-hub-signature-256') ?? '', `sha256=${hmacHex(appSecret, raw)}`)) {
-    return new NextResponse('Invalid signature', { status: 401 })
-  }
-
-  let payload: any
+  let payload: any = null
   try {
     payload = JSON.parse(raw)
   } catch {
-    return new NextResponse('Invalid JSON', { status: 400 })
+    /* refused below, after the signature */
   }
-
   const db = createServiceClient()
+  const signer = await webhookSigner(raw, request.headers.get('x-hub-signature-256') ?? '', () => accountsIn(db, payload))
+  if (signer === 'unconfigured') {
+    console.error('[meta-webhook] no app secret is saved and META_APP_SECRET is not set — refusing all webhook traffic')
+    return new NextResponse('Webhook signature verification is not configured', { status: 503 })
+  }
+  if (signer === 'invalid') return new NextResponse('Invalid signature', { status: 401 })
+  if (!payload) return new NextResponse('Invalid JSON', { status: 400 })
+
   const work: Array<() => Promise<void>> = []
   for (const entry of payload.entry ?? []) {
     for (const change of entry.changes ?? []) {
       if (change.field !== 'leadgen' || !change.value?.leadgen_id) continue
       const pageId = String(change.value.page_id ?? entry.id ?? '')
       const { data: owner } = await db.from('b2b_config').select('user_id, intake_enabled').eq('page_id', pageId).maybeSingle()
+      if (owner ? !maySpeakFor(signer, owner.user_id) : signer !== 'any') continue
 
       // Logged before the answer goes out: if saving fails later, the row and
       // the 15-minute check both still know about the lead.

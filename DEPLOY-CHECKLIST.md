@@ -45,7 +45,8 @@ select recovery_delay2_minutes, recovery_cooldown_days from shopify_config;
 
 1. Vercel → Settings → Environment Variables: `NEXT_PUBLIC_SITE_URL`
    ke aakhir mein `/` NA ho. `CRON_SECRET`, `SUPABASE_*`,
-   `SHOPIFY_CLIENT_ID/SECRET`, `ENCRYPTION_KEY`, `FLOW_SECRET` mojood hon.
+   `ENCRYPTION_KEY`, `FLOW_SECRET` mojood hon. Shopify aur Meta ki keys ab
+   Integrations screen par dali jati hain (SETUP.md Step 3, 4 aur 7).
    (`SHOPIFY_PROXY_SECRET` optional — na ho to client secret use hota hai.)
 2. Branch `claude/new-feature-fresh-version-y0nc8l` ka production deploy.
 
@@ -82,10 +83,10 @@ shopify app deploy         # extension + config ki nayi version release
 ```
 `config link` PEHLE — warna deploy dashboard settings mita sakta hai.
 
-Sath Partner Dashboard → app → Configuration → **App proxy** check:
+Sath Dev Dashboard → app → Versions → active version → **App proxy** check:
 Prefix `apps`, Subpath `wasify`, URL `https://wasify-super-tan.vercel.app/proxy`.
 
-**VERIFY:** Partner Dashboard → Versions → nayi version Active, usmein
+**VERIFY:** Dev Dashboard → app → Versions → nayi version Active, usmein
 "Wasify WhatsApp Popup" extension listed ho.
 
 ## 6. Theme — App embed ON

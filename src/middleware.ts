@@ -14,6 +14,7 @@ const PUBLIC_APIS = [
   '/api/email/webhook', // Resend — signed with its own secret
   '/api/email/unsubscribe', // opened from an email, without a session
   '/api/shopify/webhook',
+  '/api/shopify/install', // the App URL: Shopify signs the link, and it asks for the sign-in itself
   '/api/shopify/connect',
   '/api/shopify/callback',
   '/api/cron/',
@@ -29,6 +30,13 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
   if (PUBLIC_APIS.some((p) => pathname.startsWith(p))) return NextResponse.next()
+
+  // Apps made before the install page existed have the bare address as App URL.
+  if (pathname === '/' && request.nextUrl.searchParams.has('hmac') && request.nextUrl.searchParams.has('shop')) {
+    const url = request.nextUrl.clone()
+    url.pathname = '/api/shopify/install'
+    return NextResponse.redirect(url)
+  }
 
   let response = NextResponse.next({ request })
 
@@ -63,7 +71,8 @@ export async function middleware(request: NextRequest) {
     if (!isPublicPage) {
       const url = request.nextUrl.clone()
       url.pathname = '/login'
-      url.searchParams.set('next', pathname)
+      url.search = ''
+      url.searchParams.set('next', pathname + request.nextUrl.search)
       return NextResponse.redirect(url)
     }
     return response

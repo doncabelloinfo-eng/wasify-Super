@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
 import { normalizeShopDomain } from '@/app/api/shopify/connect/route'
-import { verifyProxySignature } from '@/lib/flow/stock-alerts'
+import { verifyProxyRequest } from '@/lib/shopify/app'
 import { popupBlockReason, popupPublicConfig, pageAllowed, deviceAllowed } from '@/lib/engines/popup'
 
 export const runtime = 'nodejs'
@@ -22,11 +22,11 @@ export const dynamic = 'force-dynamic'
  * admin-only (popupBlockReason), never leaked to the storefront.
  */
 export async function GET(request: Request) {
-  const secret = process.env.SHOPIFY_PROXY_SECRET || process.env.SHOPIFY_CLIENT_SECRET
-  if (!secret) return new NextResponse('Proxy secret is not configured', { status: 503 })
-
   const url = new URL(request.url)
-  if (!verifyProxySignature(url.searchParams, secret)) {
+  const db = createServiceClient()
+  const signed = await verifyProxyRequest(db, url.searchParams)
+  if (signed === 'unconfigured') return new NextResponse('Proxy secret is not configured', { status: 503 })
+  if (signed === 'invalid') {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
@@ -34,7 +34,6 @@ export async function GET(request: Request) {
   const path = url.searchParams.get('path') ?? '/'
   if (!shop) return NextResponse.json({ error: 'shop is required' }, { status: 400 })
 
-  const db = createServiceClient()
   const { data: config } = await db
     .from('shopify_config')
     .select(

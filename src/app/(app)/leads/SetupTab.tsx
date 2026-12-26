@@ -11,8 +11,8 @@ const mb = (bytes: number) => `${Math.round(bytes / 1048576)} MB`
 
 type Fields = Record<string, string>
 const fieldsOf = (c: any): Fields => ({
-  page_id: c.page_id ?? '', dataset_id: c.dataset_id ?? '', price_list_id: c.price_list_id ?? '', alert_phone: c.alert_phone ?? '',
-  retention_days: String(c.retention_days), page_access_token: '', capi_access_token: '', email_address: c.email_address ?? '',
+  price_list_id: c.price_list_id ?? '', alert_phone: c.alert_phone ?? '',
+  retention_days: String(c.retention_days), email_address: c.email_address ?? '',
   email_from_name: c.email_from_name ?? '', email_api_key: '', email_webhook_secret: '',
 })
 
@@ -23,7 +23,6 @@ export function SetupTab() {
   const [busy, setBusy] = useState('')
   /** What is in the fields, and what was last saved of it. */
   const [{ form, base }, setFields] = useState<{ form: Fields; base: Fields }>({ form: {}, base: {} })
-  const [check, setCheck] = useState<any>(null)
   const [mail, setMail] = useState<any>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -102,12 +101,12 @@ export function SetupTab() {
   const approved = data.templates.filter((t: any) => t.status === 'APPROVED').length
   const hasEmail = !!c.has_email_key && !!c.email_address
   const steps: Array<[string, string, boolean, string]> = [
-    ['meta', 'Meta lead form', !!c.page_name, 'Add the Page ID and its token'],
+    ['meta', 'Meta lead form', !!c.page_name, 'Choose the Page in Integrations'],
     ['templates', 'WhatsApp templates', approved === data.templates.length, `${approved} of ${data.templates.length} approved`],
     ['email', 'Email', hasEmail && !!c.email_enabled, hasEmail ? 'Switched off' : 'Add the Resend key'],
     ['ai', 'AI agent', !!data.ai.key, 'Add the Claude key in Vercel'],
     ['shopify', 'Shopify', !!data.shopify.connected && !!data.products.count, data.shopify.connected ? 'Copy the wholesale prices' : 'Not connected'],
-    ['quality', 'Lead quality back to Meta', !!c.capi_enabled, 'Add the dataset, then switch it on'],
+    ['quality', 'Lead quality back to Meta', !!c.capi_enabled, c.dataset_id ? 'Switched off' : 'Choose the dataset in Integrations'],
     ['cleanup', 'Cleanup and storage', !!c.storage_report, 'Starts with the first nightly run'],
   ]
   const done = steps.filter(([, , ok]) => ok).length
@@ -133,26 +132,10 @@ export function SetupTab() {
 
       <Part id="meta">
         <CardTitle title="1. Meta lead form" sub="New leads arrive within seconds, with a check every 15 minutes for any that were missed" right={c.page_name ? <Pill tone="green">{c.page_name}</Pill> : <Pill>Not connected</Pill>} />
-        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-          <Input label="Facebook Page ID" {...field('page_id')} />
-          <Input label="Page access token" type="password" autoComplete="off" placeholder={c.has_page_token ? 'Saved — paste a new one to replace it' : ''} {...field('page_access_token')} />
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {saveButton('page', 'page_id', 'page_access_token')}
-          <Button disabled={!c.page_id || !c.has_page_token} loading={busy === 'test'} onClick={async () => { const r = await request('/api/b2b/config', 'POST', null, 'test'); if (r) { setCheck(r); load() } }}>Test and connect the Page</Button>
-        </div>
-        {check && (
-          <div className="mt-3 rounded-lg px-3 py-2.5 text-[12.5px]" style={{ background: 'var(--w-canvas)' }}>
-            {check.page}: {check.forms.length ? check.forms.map((f: any) => f.name).join(', ') : 'no forms yet'}.
-            {check.subscribed ? ' New leads will be sent here.' : ` Meta did not accept the live connection (${check.warning}). Leads still arrive with the 15-minute check.`}
-          </div>
-        )}
+        <div className="text-[13px]">The Page is chosen and tested in <Link href="/integrations" style={{ color: 'var(--w-green-text)' }}>Integrations &gt; Meta</Link>.</div>
         {c.last_error && <div className="mt-3 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>Last problem: {c.last_error}</div>}
-        <div className="mt-3 text-[12px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
-          For the app dashboard in Meta: callback URL <Code>{data.webhook_url}</Code>{c.verify_token && <> and verify token <Code>{c.verify_token}</Code></>}, object <Code>Page</Code>, field <Code>leadgen</Code>.
-        </div>
         <div className="mt-4 flex flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--w-border)' }}>
-          {toggle('intake_enabled', 'Receive leads', 'Save new leads from this Page', !c.page_name && 'First connect the Page above')}
+          {toggle('intake_enabled', 'Receive leads', 'Save new leads from this Page', !c.page_name && 'First choose the Page in Integrations')}
           {toggle('first_message_enabled', 'Send the first message by itself', 'Within a minute of the form. Off: it waits in the lead for you to press Send', statusOf(MESSAGES.M1.template) !== 'APPROVED' && 'Meta has to approve the welcome template first')}
           {toggle('followups_enabled', 'Send the follow-ups by themselves', 'Reminders after 24 hours and 3 days, kit and first-order messages, 09:00 to 20:00', !approved && 'Meta has to approve the templates first')}
         </div>
@@ -236,13 +219,9 @@ export function SetupTab() {
 
       <Part id="quality">
         <CardTitle title="6. Lead quality back to Meta" sub="Tells Meta which leads were real businesses, so it finds more like them" />
-        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-          <Input label="Dataset ID" {...field('dataset_id')} />
-          <Input label="Dataset access token" type="password" autoComplete="off" placeholder={c.has_capi_token ? 'Saved — paste a new one to replace it' : ''} {...field('capi_access_token')} />
-        </div>
-        <div className="mt-3 flex flex-wrap items-center gap-4">
-          {saveButton('capi', 'dataset_id', 'capi_access_token')}
-          {toggle('capi_enabled', 'Send stage changes to Meta', 'Each stage once per lead', !(c.dataset_id && c.has_capi_token) && 'First save the dataset and its token')}
+        <div className="flex flex-col gap-3">
+          <div className="text-[13px]">{c.dataset_id ? <>Dataset <Code>{c.dataset_id}</Code>, chosen in </> : 'The dataset is chosen in '}<Link href="/integrations" style={{ color: 'var(--w-green-text)' }}>Integrations &gt; Meta</Link>.</div>
+          {toggle('capi_enabled', 'Send stage changes to Meta', 'Each stage once per lead', !(c.dataset_id && c.has_capi_token) && 'First choose the dataset in Integrations')}
         </div>
       </Part>
 

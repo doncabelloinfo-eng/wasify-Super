@@ -425,7 +425,7 @@ describe('back-in-stock alerts', () => {
     expect(verifyProxySignature(new URLSearchParams(), secret)).toBe(false) // no signature at all
   })
 
-  it('never touches marketing consent when mirroring the customer', () => {
+  it('never touches marketing consent when mirroring the customer', async () => {
     // The customer consented to ONE WhatsApp notification. Setting either
     // consent field routes them into Klaviyo's marketing lists — a GDPR
     // violation dressed as a convenience.
@@ -435,8 +435,8 @@ describe('back-in-stock alerts', () => {
     expect(lib).not.toMatch(/smsMarketingConsent\s*:/)
     expect(lib).toContain('tagsAdd')
     // And the scope it needs is actually requested.
-    const admin = readFileSync(join(process.cwd(), 'src/lib/shopify/admin.ts'), 'utf8')
-    expect(admin).toContain("'write_customers'")
+    const { SHOPIFY_SCOPES } = await import('@/lib/shopify/admin')
+    expect(SHOPIFY_SCOPES).toContain('write_customers')
   })
 
   it('ships a widget that speaks the subscribe contract exactly', () => {
@@ -796,10 +796,10 @@ describe('health check', () => {
   })
 
   it('names each missing required variable and what it breaks', async () => {
-    const r = await health({ ...FULL, META_APP_SECRET: undefined, CRON_SECRET: undefined })
+    const r = await health({ ...FULL, ENCRYPTION_KEY: undefined, CRON_SECRET: undefined })
     expect(r.ok).toBe(false)
     const keys = r.missing.required.map((m: any) => m.key)
-    expect(keys).toContain('META_APP_SECRET')
+    expect(keys).toContain('ENCRYPTION_KEY')
     expect(keys).toContain('CRON_SECRET or AUTOMATION_CRON_SECRET')
     expect(r.missing.required.every((m: any) => m.breaks.length > 10)).toBe(true)
   })
@@ -832,9 +832,10 @@ describe('health check', () => {
     expect(r.cron.authHeader).toContain('Bearer')
   })
 
-  it('treats Shopify as optional, so the app is usable without it', async () => {
-    const r = await health({ ...FULL, SHOPIFY_CLIENT_ID: undefined, SHOPIFY_CLIENT_SECRET: undefined })
+  it('treats the Shopify and Meta apps as optional, since their keys are saved in the app', async () => {
+    const r = await health({ ...FULL, SHOPIFY_CLIENT_ID: undefined, SHOPIFY_CLIENT_SECRET: undefined, META_APP_SECRET: undefined })
     expect(r.ok).toBe(true)
+    expect(r.missing.optional.map((m: any) => m.key)).toContain('META_APP_SECRET')
     expect(r.missing.optional.map((m: any) => m.key)).toContain('SHOPIFY_CLIENT_ID')
   })
 
@@ -1038,7 +1039,7 @@ describe('shopify callback', () => {
       .mockResolvedValue(new Response('nope', { status: 400 }))
     const r = await callback({ ...BASE, SHOPIFY_CLIENT_SECRET: 'shpss_do_not_leak' }, JAR)
     expect(fetchSpy).toHaveBeenCalled()
-    expect(r.reason).toMatch(/Token exchange failed \(400\)/)
+    expect(r.reason).toMatch(/did not hand over the connection/)
     expect(r.location).not.toContain('shpss_do_not_leak')
     fetchSpy.mockRestore()
   })
@@ -1286,6 +1287,8 @@ describe('Shopify scopes', () => {
     // trust. These two are for sales channels and checkout functions.
     expect(SHOPIFY_SCOPES).not.toContain('read_product_listings')
     expect(SHOPIFY_SCOPES).not.toContain('read_validations')
+    // Carts hang on read_orders; this one was asked for and never used.
+    expect(SHOPIFY_SCOPES).not.toContain('read_checkouts')
   })
 
   it('keeps write_discounts, without which cart recovery silently drops codes', async () => {
@@ -1760,7 +1763,7 @@ describe('popup consent capture', () => {
     // Both proxy endpoints verify the Shopify signature and fail closed.
     const cfg = readFileSync(join(process.cwd(), 'src/app/proxy/popup/config/route.ts'), 'utf8')
     for (const src of [route, cfg]) {
-      expect(src).toContain('verifyProxySignature')
+      expect(src).toContain('verifyProxyRequest')
       expect(src).toContain('503')
     }
     // Page targeting decided on the server; impressions logged there too.
@@ -2021,7 +2024,7 @@ describe('broadcast shape safety', () => {
     expect(submit).toContain('header_handle')
     // The upload leg is app-scoped and non-JSON — OAuth scheme + file_offset.
     const upload = readFileSync(join(process.cwd(), 'src/app/api/templates/upload-sample/route.ts'), 'utf8')
-    expect(upload).toContain('app_id')
+    expect(upload).toContain('appIdOf(config)')
     expect(upload).toContain("file_offset: '0'")
     expect(upload).toContain('OAuth ')
   })
@@ -2191,10 +2194,10 @@ describe('shopify graphql backfill', () => {
     const sync = readFileSync(join(process.cwd(), 'src/lib/shopify/sync.ts'), 'utf8')
     expect(sync).toContain('deadline')
     expect(sync).toMatch(/partial/)
-    // Both UIs must tell the merchant to press Sync again rather than
-    // presenting a partial import as the whole story.
-    for (const file of ['src/app/(app)/integrations/page.tsx', 'src/app/(app)/catalog/page.tsx']) {
-      expect(readFileSync(join(process.cwd(), file), 'utf8')).toContain('press Sync again')
+    // Both UIs must tell the merchant to press again rather than presenting
+    // a partial import as the whole story.
+    for (const file of ['src/components/connect/ShopifyCard.tsx', 'src/app/(app)/catalog/page.tsx']) {
+      expect(readFileSync(join(process.cwd(), file), 'utf8')).toMatch(/press (Sync )?again/i)
     }
   })
 

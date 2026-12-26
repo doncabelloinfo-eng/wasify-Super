@@ -26,12 +26,9 @@ export const WEBHOOK_TOPICS = [
 /**
  * The three GDPR topics. They are NOT in the Admin API's topic enum — posting
  * one to webhooks.json is rejected with "Could not find the webhook topic
- * shop/redact". Shopify only accepts them from the Partner Dashboard's
- * Compliance webhooks section (or shopify.app.toml `compliance_topics`), which
- * is why they are listed here but never registered.
- *
- * The handlers exist in /api/shopify/webhook, so pointing all three at that
- * same URL in the Partner Dashboard is all that is needed. See SETUP.md 4e.
+ * shop/redact". Shopify only accepts them as `compliance_topics` in
+ * shopify.app.toml, which is why they are listed here but never registered.
+ * They are mandatory for App Store apps only; /api/shopify/webhook handles them.
  */
 export const COMPLIANCE_TOPICS = ['customers/data_request', 'customers/redact', 'shop/redact'] as const
 

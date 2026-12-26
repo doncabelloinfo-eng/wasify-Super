@@ -96,7 +96,7 @@ enforced in code, and most are covered by a test.
 10. **Marketing needs consent.** STOP / BAJA / PARAR / UNSUBSCRIBE opt a
     contact out instantly and suppress their number. COD confirmations are
     transactional and unaffected.
-11. **Shopify scopes must match the Partner Dashboard exactly.** Shopify
+11. **Shopify scopes must match the released app version exactly.** Shopify
     refuses to register a webhook whose scope was not granted, and does so
     quietly at connect time — the feature then never fires. Note that
     `checkouts/*` is gated on `read_orders`, not `read_checkouts`. Widening
@@ -106,7 +106,7 @@ enforced in code, and most are covered by a test.
 12. **GDPR topics are dashboard-only.** `customers/data_request`,
     `customers/redact` and `shop/redact` are not in the Admin API's topic
     enum — registering one fails, and used to abort the whole registration
-    loop. They are configured in the Partner Dashboard and handled at the same
+    loop. They are set with `compliance_topics` in `shopify.app.toml` and handled at the same
     endpoint. `shop/redact` arrives ~48h *after* uninstall, once the token is
     gone, so those topics resolve the tenant by store domain alone.
 13. **Conversion is the checkout's, progress is ours.** `shopify_checkouts`

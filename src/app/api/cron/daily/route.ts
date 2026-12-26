@@ -8,6 +8,7 @@ import { countOldRows, pruneOldRows, nullProcessedWebhookPayloads } from '@/lib/
 import { checkStorage, runCleanup } from '@/lib/b2b/cleanup'
 import { getB2bConfig } from '@/lib/b2b/config'
 import { syncPriceList } from '@/lib/b2b/shopify'
+import { notify } from '@/lib/contacts'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -92,6 +93,14 @@ export async function GET(request: Request) {
     } catch (e: any) {
       errors.push(`b2b ${profile.id}: ${e?.message ?? e}`)
     }
+  }
+
+  /* ---- a Meta token about to end stops WhatsApp, leads and lead quality at once ---- */
+  const week = new Date(Date.now() + 7 * 86400_000).toISOString()
+  const { data: ending } = await db.from('whatsapp_config').select('user_id, meta_token_expires_at').lte('meta_token_expires_at', week)
+  for (const row of ending ?? []) {
+    const left = Math.ceil((Date.parse(row.meta_token_expires_at) - Date.now()) / 86400_000)
+    await notify(db, row.user_id, 'error', `The Meta token ${left > 0 ? `ends in ${left} ${left === 1 ? 'day' : 'days'}` : 'has ended'}. Generate a new one and paste it in Integrations, or WhatsApp and new leads stop.`, '/integrations')
   }
 
   /* ---- retention (see src/lib/retention.ts for the measured why) ---- */

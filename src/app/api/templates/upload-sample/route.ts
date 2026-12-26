@@ -1,5 +1,6 @@
 import { withAuth, badRequest } from '@/lib/api'
 import { getWhatsAppConfig, graphFetch, GRAPH_BASE } from '@/lib/whatsapp/graph'
+import { appIdOf } from '@/lib/meta/app'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -19,10 +20,9 @@ export async function POST(request: Request) {
   return withAuth(async ({ userId }) => {
     const config = await getWhatsAppConfig(userId)
     if (!config) badRequest('Connect WhatsApp first')
-    if (!config.app_id) {
-      badRequest(
-        'Set your Meta App ID in Integrations → WhatsApp — sample images upload through the app-level Upload API'
-      )
+    const appId = appIdOf(config)
+    if (!appId) {
+      badRequest('Save the App ID in Integrations → Meta first. Sample images are uploaded through the app.')
     }
 
     const form = await request.formData().catch(() => null)
@@ -34,7 +34,7 @@ export async function POST(request: Request) {
 
     const bytes = Buffer.from(await file.arrayBuffer())
 
-    const session = await graphFetch<{ id: string }>(`${config.app_id}/uploads`, config.token, {
+    const session = await graphFetch<{ id: string }>(`${appId}/uploads`, config.token, {
       method: 'POST',
       query: { file_length: String(bytes.length), file_type: type },
     })

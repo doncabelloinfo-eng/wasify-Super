@@ -1827,6 +1827,20 @@ alter table public.chatbot_handoffs add column if not exists resolved_at timesta
 -- store connection stays, because leads still become Shopify customers.
 alter table public.shopify_config add column if not exists consumer_import_enabled boolean not null default true;
 
+-- Shopify and Meta apps, entered on the Integrations screen. All encrypted.
+-- pending_*: keys that were pasted and take over once Shopify accepts them, so
+-- the running connection keeps its own until then.
+alter table public.shopify_config add column if not exists client_id                text;
+alter table public.shopify_config add column if not exists client_secret            text;
+alter table public.shopify_config add column if not exists pending_client_id        text;
+alter table public.shopify_config add column if not exists pending_client_secret    text;
+alter table public.shopify_config add column if not exists refresh_token_expires_at timestamptz;
+-- meta_token: the System User token. access_token stays the one in use on the
+-- chosen number until the new one has worked there.
+alter table public.whatsapp_config add column if not exists app_secret              text;
+alter table public.whatsapp_config add column if not exists meta_token              text;
+alter table public.whatsapp_config add column if not exists meta_token_expires_at   timestamptz;
+
 -- Email (Resend). Same rule as above: nothing sends until it is switched on.
 alter table public.b2b_config add column if not exists email_enabled          boolean not null default false;
 alter table public.b2b_config add column if not exists email_fallback_enabled boolean not null default false;
