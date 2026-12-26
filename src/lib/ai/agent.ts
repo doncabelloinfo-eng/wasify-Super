@@ -105,7 +105,7 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
     db.from('chatbot_config').select('ai_enabled, ai_mode, ai_persona').eq('user_id', userId).maybeSingle(),
     db.from('conversations').select('contact_id, last_inbound_at, assigned_to, ai_paused').eq('id', conversationId).eq('user_id', userId).maybeSingle(),
     db.from('messages')
-      .select('id, sender_type, content_type, content, template_name, media_filename, media_url, media_mime, status, is_internal_note, channel, automation, email_subject, created_at')
+      .select('id, sender_type, content_type, content, template_name, media_filename, media_url, media_mime, status, is_internal_note, channel, automation, email_subject, voice, created_at')
       .eq('conversation_id', conversationId).order('created_at', { ascending: false }).order('received_at', { ascending: false }).limit(HISTORY_LIMIT),
     db.from('messages').select('id', { count: 'exact', head: true }).eq('conversation_id', conversationId),
   ])
@@ -364,7 +364,8 @@ export async function converse(input: {
 
 async function loadImages(db: any, fresh: Row[]): Promise<{ images: Anthropic.ImageBlockParam[]; unreadable: string | null }> {
   const other: Record<string, string> = { audio: 'Voice note', video: 'Video', document: 'Document' }
-  const bad = fresh.find((m) => other[m.content_type])
+  // A voice note we have as text is as good as a written message.
+  const bad = fresh.find((m) => other[m.content_type] && !(m.content_type === 'audio' && m.voice?.text))
   if (bad) return { images: [], unreadable: other[bad.content_type] }
 
   const images: Anthropic.ImageBlockParam[] = []

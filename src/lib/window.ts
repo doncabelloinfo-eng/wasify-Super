@@ -56,3 +56,13 @@ export function appendMessage<T extends { id: string }>(
 export function canSendFreeText(lastInboundAt: string | null | undefined): boolean {
   return sessionWindow(lastInboundAt).open
 }
+
+export type Unread = { whatsapp: number; email: number }
+
+/** Unread messages per inbox, for the badges. */
+export function countUnread(rows: Array<{ unread_count?: number | null; email_unread?: number | null }> | null | undefined): Unread {
+  return (rows ?? []).reduce<Unread>(
+    (sum, r) => ({ whatsapp: sum.whatsapp + (r.unread_count ?? 0), email: sum.email + (r.email_unread ?? 0) }),
+    { whatsapp: 0, email: 0 }
+  )
+}

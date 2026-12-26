@@ -6,11 +6,13 @@ import { supabaseBrowser } from '@/lib/supabase/client'
 import { IconBell, IconChevronDown, IconMoon, IconSearch, IconSun, IconWhatsApp } from '@/components/icons'
 import { NAV_ITEMS } from './Sidebar'
 import { initialsOf } from '@/lib/phone'
+import { alertsOffQuietly } from '@/lib/push-client'
 
 export type ShellNotification = {
   id: string
   kind: 'info' | 'success' | 'warning' | 'error'
   text: string
+  link: string | null
   created_at: string
   read_at: string | null
 }
@@ -39,6 +41,7 @@ export function Topbar({
   userName,
   userEmail,
   notifications,
+  onRead,
   dark,
   onToggleDark,
   onOpenMobileNav,
@@ -52,6 +55,7 @@ export function Topbar({
   userName: string
   userEmail: string
   notifications: ShellNotification[]
+  onRead: (ids: string[]) => void
   dark: boolean
   onToggleDark: () => void
   onOpenMobileNav: () => void
@@ -97,6 +101,7 @@ export function Topbar({
   }, [])
 
   async function signOut() {
+    await alertsOffQuietly()
     await supabaseBrowser().auth.signOut()
     router.push('/login')
     router.refresh()
@@ -118,6 +123,7 @@ export function Topbar({
 
   return (
     <div
+      data-r="topbar"
       className="relative z-40 flex h-14 min-h-14 items-center gap-3 px-5"
       style={{ background: 'var(--w-card)', borderBottom: '1px solid var(--w-border)' }}
     >
@@ -256,15 +262,35 @@ export function Topbar({
           )}
         </button>
         {notifOpen && (
-          <div className={`${popover} right-0 w-[330px]`} style={popoverStyle}>
-            <div className="px-3 pt-2.5 pb-1.5 text-[13px] font-bold">Notifications</div>
+          <div className={`${popover} right-0 max-h-[75dvh] w-[min(330px,calc(100vw-28px))] overflow-y-auto`} style={popoverStyle}>
+            <div className="flex items-center justify-between px-3 pt-2.5 pb-1.5 text-[13px] font-bold">
+              Notifications
+              {unreadNotifs > 0 && (
+                <button
+                  onClick={() => onRead(notifications.filter((n) => !n.read_at).map((n) => n.id))}
+                  className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold"
+                  style={{ color: '#16A34A' }}
+                >
+                  Mark all as read
+                </button>
+              )}
+            </div>
             {notifications.length === 0 && (
               <div className="px-3 py-4 text-center text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
                 Nothing yet — you&apos;re all caught up.
               </div>
             )}
             {notifications.slice(0, 8).map((n) => (
-              <div key={n.id} className="flex cursor-pointer gap-2.5 rounded-lg px-3 py-[9px]">
+              <button
+                key={n.id}
+                onClick={() => {
+                  if (!n.read_at) onRead([n.id])
+                  if (n.link?.startsWith('/')) router.push(n.link)
+                  setNotifOpen(false)
+                }}
+                className="flex w-full cursor-pointer gap-2.5 rounded-lg border-0 bg-transparent px-3 py-[9px] text-left"
+                style={{ color: 'var(--w-text)', opacity: n.read_at ? 0.6 : 1 }}
+              >
                 <span
                   className="mt-[5px] h-2 w-2 min-w-2 rounded-full"
                   style={{ background: DOT[n.kind] ?? '#2563EB' }}
@@ -275,7 +301,7 @@ export function Topbar({
                     {timeAgo(n.created_at)}
                   </span>
                 </span>
-              </div>
+              </button>
             ))}
           </div>
         )}

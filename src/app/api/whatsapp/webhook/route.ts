@@ -5,7 +5,9 @@ import { saveInboundMedia } from '@/lib/whatsapp/media'
 import { decrypt } from '@/lib/crypto'
 import { hmacHex } from '@/lib/crypto'
 import { sanitizePhone } from '@/lib/phone'
+import { addMeaning, hearStored, type VoiceNote } from '@/lib/ai/voice'
 import { bumpConversation, findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
+import { sendPush } from '@/lib/push'
 import { dispatchInbound } from '@/lib/engines/dispatch'
 import { onContactWrote } from '@/lib/b2b/leads'
 import { onWhatsAppUndelivered } from '@/lib/b2b/jobs'
@@ -283,6 +285,7 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
     let mediaSize: number | null = null
     let mediaError: string | null = null
     let inboundMedia: InboundMedia | null = null
+    let voice: VoiceNote | null = null
     let interactiveReplyId: string | null = null
 
     if (m.type === 'text') {
@@ -304,6 +307,8 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
         }
       }
       inboundMedia = { type: m.type, ref: mediaUrl, mime: mediaMime, filename: mediaFilename }
+      // Before the message is saved, so the AI agent already finds the words.
+      if (m.type === 'audio' && mediaUrl) voice = await hearStored(db, mediaUrl, mediaMime)
     } else if (m.type === 'location') {
       contentType = 'location'
       const l = m.location ?? {}
@@ -357,6 +362,7 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
         media_mime: mediaMime,
         media_filename: mediaFilename,
         media_size: mediaSize,
+        ...(voice ? { voice } : {}),
         error_message: mediaError,
         message_id: m.id,
         reply_to_message_id: replyTo,
@@ -369,9 +375,15 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
 
     // Duplicate wamid = Meta retry. The unique index makes this a clean no-op.
     if (insertError && insertError.code === '23505') continue
+    if (voice?.text && inserted?.id) after(() => addMeaning(db, inserted.id, voice))
+    after(() => sendPush(userId, {
+      title: profileName || `+${contact.phone}`,
+      body: content || (voice?.text ? `🎤 ${voice.text}` : `Sent a ${contentType === 'audio' ? 'voice message' : contentType}`),
+      link: `/inbox?c=${conversationId}`, loud: true,
+    }))
 
     await bumpConversation(db, conversationId, {
-      text: content || `[${contentType}]`,
+      text: content || (voice?.text ? `🎤 ${voice.text}` : `[${contentType}]`),
       at: createdAt,
       inbound: true,
     })

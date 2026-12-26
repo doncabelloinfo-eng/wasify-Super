@@ -770,7 +770,7 @@ describe('health check', () => {
     Object.assign(process.env, env)
 
     const { GET } = await import('@/app/api/health/route')
-    const body = await (await GET()).json()
+    const body = await (await GET(new Request('http://localhost/api/health'))).json()
 
     process.env = saved
     fetchSpy.mockRestore()

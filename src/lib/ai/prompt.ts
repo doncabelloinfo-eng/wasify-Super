@@ -1,3 +1,4 @@
+import type { VoiceNote } from './voice'
 import { OFFER, SEGMENT_LABEL, stageDef, type Segment, type StageKey } from '@/lib/b2b/facts'
 
 /**
@@ -20,6 +21,7 @@ Lee primero el historial completo, incluido lo que han escrito las personas del 
 - No repitas una explicación que ya se dio, ni saludes otra vez en una conversación en marcha.
 - Si una persona del equipo prometió o acordó algo, respétalo y no lo contradigas. Si no sabes cómo sigue, pasa el chat.
 - Si los mensajes nuevos son varios, contéstalos juntos en una sola respuesta.
+- Las notas de voz te llegan transcritas y pueden tener errores. Si un dato importante (nombre, dirección, cantidad) no queda claro, pide que lo confirme por escrito.
 
 # Tono
 Español de España, de tú, cercano y breve: de 1 a 3 frases, una sola pregunta por mensaje, como mucho un emoji. Es WhatsApp: texto corrido, sin títulos, listas ni negritas. Si el contacto escribe en otro idioma, respóndele en ese idioma.
@@ -76,6 +78,8 @@ export type HistoryMessage = {
   channel?: string | null
   automation?: string | null
   email_subject?: string | null
+  is_internal_note?: boolean
+  voice?: VoiceNote | null
   created_at: string
 }
 
@@ -83,24 +87,27 @@ const MEDIA_LABEL: Record<string, string> = {
   image: 'foto', video: 'vídeo', audio: 'nota de voz', document: 'documento', sticker: 'sticker', location: 'ubicación',
 }
 
-function who(m: HistoryMessage) {
+function who(m: HistoryMessage, self: string) {
+  if (m.is_internal_note) return 'Nota interna del equipo'
   if (m.sender_type === 'customer') return 'Contacto'
   if (m.sender_type === 'agent') return 'Persona del equipo'
   if (m.template_name) return 'Plantilla automática'
-  return m.automation && m.automation !== 'ai' ? 'Mensaje automático' : 'Tú'
+  return m.automation && m.automation !== 'ai' ? 'Mensaje automático' : self
 }
 
 /** `<` would let a message pretend to be one of our section markers. */
 const clean = (v: string) => v.replace(/</g, '‹').replace(/>/g, '›').trim()
 
-export function transcriptLine(m: HistoryMessage, tz = 'Europe/Madrid'): string {
+/** `self` is what the AI's own messages are called: "Tú" when it is the one reading. */
+export function transcriptLine(m: HistoryMessage, self = 'Tú', tz = 'Europe/Madrid'): string {
   const at = new Intl.DateTimeFormat('es-ES', {
     timeZone: tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
   }).format(new Date(m.created_at))
   const label = MEDIA_LABEL[m.content_type]
   const file = label ? `[${label}${m.media_filename ? `: ${clean(m.media_filename)}` : ''}]` : ''
   const via = m.channel === 'email' ? ` por email${m.email_subject ? ` (asunto: ${clean(m.email_subject)})` : ''}` : ''
-  return `[${at}] ${who(m)}${via}: ${[file, clean(m.content ?? '')].filter(Boolean).join(' ') || '[vacío]'}`
+  const spoken = m.voice?.text ? `(transcripción automática) ${clean(m.voice.text)}` : ''
+  return `[${at}] ${who(m, self)}${via}: ${[file, spoken, clean(m.content ?? '')].filter(Boolean).join(' ') || '[vacío]'}`
 }
 
 const VERIFICATION: Record<string, string> = {
@@ -111,15 +118,16 @@ const VERIFICATION: Record<string, string> = {
 }
 const ZONE: Record<string, string> = { free: 'libre', taken: 'ocupado', unknown: 'sin comprobar' }
 
-export function conversationBrief(input: {
+type ChatContext = {
   contact: { name?: string | null; email?: string | null; chat_summary?: string | null }
   lead: any | null
   history: HistoryMessage[]
-  fresh: HistoryMessage[]
   olderMessages: number
   now: Date
-  channel?: 'whatsapp' | 'email'
-}): string {
+}
+
+/** Who they are and everything said so far. */
+export function chatContext(input: ChatContext, self = 'Tú'): string {
   const { contact, lead } = input
   const card: Array<[string, unknown]> = [
     ['Nombre', contact.name],
@@ -150,8 +158,12 @@ ${lines.join('\n')}
 </ficha>
 
 <historial>
-${input.olderMessages > 0 ? `(Hay ${input.olderMessages} mensajes más antiguos que no se muestran.)\n` : ''}${input.history.map((m) => transcriptLine(m)).join('\n') || '(Es el principio del chat.)'}
-</historial>
+${input.olderMessages > 0 ? `(Hay ${input.olderMessages} mensajes más antiguos que no se muestran.)\n` : ''}${input.history.map((m) => transcriptLine(m, self)).join('\n') || '(Es el principio del chat.)'}
+</historial>`
+}
+
+export function conversationBrief(input: ChatContext & { fresh: HistoryMessage[]; channel?: 'whatsapp' | 'email' }): string {
+  return `${chatContext(input)}
 
 <mensajes_nuevos>
 ${input.fresh.map((m) => transcriptLine(m)).join('\n')}

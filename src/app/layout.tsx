@@ -5,7 +5,7 @@ export const metadata: Metadata = {
   title: 'Wasify — WhatsApp CRM for Shopify',
   description:
     'Turn WhatsApp into your sales channel: shared inbox, COD confirmation, cart recovery, broadcasts and flows for Shopify merchants.',
-  icons: { icon: '/favicon.svg', apple: '/icon.svg' },
+  icons: { icon: '/favicon.svg', apple: '/apple-touch-icon.png' },
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
@@ -23,6 +23,8 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
   // Stops iOS zooming the whole page when a small input is focused.
   maximumScale: 1,
+  // The keyboard shrinks the page, so the message box stays above it.
+  interactiveWidget: 'resizes-content',
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#F7F9FB' },
     { media: '(prefers-color-scheme: dark)', color: '#0F172A' },

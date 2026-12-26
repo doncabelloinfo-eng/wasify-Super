@@ -1,13 +1,14 @@
 import { createClient } from '@/lib/supabase/server'
+import { agentConfigured } from '@/lib/ai/agent'
+import { voiceConfigured } from '@/lib/ai/voice'
 import { ToastProvider } from '@/components/ui'
 import { InboxClient } from './InboxClient'
 import type { Agent, MessageTemplate } from '@/lib/types'
 
 export const dynamic = 'force-dynamic'
 
-export default async function InboxPage({ searchParams }: { searchParams: Promise<{ c?: string; ch?: string }> }) {
+export default async function InboxPage() {
   const supabase = await createClient()
-  const { c, ch } = await searchParams
 
   const [agentsRes, cannedRes, templatesRes, emailRes] = await Promise.all([
     supabase.from('agents').select('*').order('is_self', { ascending: false }).order('name'),
@@ -29,7 +30,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       <InboxClient
         agents={agents}
         selfAgentId={selfAgentId}
-        link={c ? { id: c, channel: ch === 'email' ? 'email' : 'whatsapp' } : null}
+        aiReady={agentConfigured()}
+        voiceReady={voiceConfigured()}
         emailReady={!!emailRes.data}
         cannedReplies={cannedRes.data ?? []}
         templates={(templatesRes.data ?? []) as MessageTemplate[]}

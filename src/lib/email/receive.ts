@@ -1,5 +1,6 @@
 import { after } from 'next/server'
 import { findContactByEmail, findOrCreateConversation, findOrCreateEmailContact, logActivity, notify } from '@/lib/contacts'
+import { sendPush } from '@/lib/push'
 import { getB2bConfig, secretOf } from '@/lib/b2b/config'
 import { onContactWrote } from '@/lib/b2b/leads'
 import { cancelEmailJobs } from '@/lib/b2b/jobs'
@@ -142,7 +143,8 @@ async function receiveEmail(db: any, userId: string, event: EmailEvent): Promise
 
   await logActivity(db, userId, { kind: 'message', title: `${contact.name || from} sent an email`, detail: (d.subject || text).slice(0, 80), contactId: contact.id })
   const link = `/inbox?c=${conversationId}&ch=email`
-  if (!known) await notify(db, userId, 'info', `New email from ${name ? `${name} (${from})` : from}: ${d.subject || text.slice(0, 80)}`, link)
+  after(() => sendPush(userId, { title: contact.name || from, body: d.subject || text, link, loud: true }))
+  if (!known) await db.from('notifications').insert({ user_id: userId, kind: 'info', link, text: `New email from ${name ? `${name} (${from})` : from}: ${d.subject || text.slice(0, 80)}` })
 
   const line = stopLine(d.subject, text)
   const stop = line ? findStopKeyword(line, (await getShopifyConfig(userId))?.recovery_stop_keywords) : null

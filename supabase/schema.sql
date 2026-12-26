@@ -1883,10 +1883,38 @@ create table if not exists public.b2b_orders (
 );
 create index if not exists b2b_orders_lead_idx on public.b2b_orders(lead_id, ordered_at desc);
 
+alter table public.messages add column if not exists voice jsonb;                       -- voice note as text, and what it means
+
+-- The AI summary at the top of a chat, kept until somebody writes again.
+alter table public.conversations add column if not exists ai_summary     jsonb;
+alter table public.conversations add column if not exists ai_summary_for uuid;          -- newest message it covers
+alter table public.conversations add column if not exists ai_summary_at  timestamptz;
+
+-- Phones and browsers that get alerts from the installed app.
+create table if not exists public.push_devices (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  endpoint    text not null unique,
+  p256dh      text not null,
+  auth        text not null,
+  label       text,
+  created_at  timestamptz not null default now(),
+  seen_at     timestamptz not null default now()
+);
+create index if not exists push_devices_user_idx on public.push_devices(user_id);
+
+-- Keys the server makes for itself. RLS on and no policy: server only.
+create table if not exists public.app_secrets (
+  name        text primary key,
+  value       text not null,                                -- encrypted
+  created_at  timestamptz not null default now()
+);
+alter table public.app_secrets enable row level security;
+
 do $$
 declare t text;
 begin
-  foreach t in array array['b2b_config','b2b_leads','b2b_jobs','b2b_products','ai_replies','email_suppressions','b2b_orders']
+  foreach t in array array['b2b_config','b2b_leads','b2b_jobs','b2b_products','ai_replies','email_suppressions','b2b_orders','push_devices']
   loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists tenant_all on public.%I', t);

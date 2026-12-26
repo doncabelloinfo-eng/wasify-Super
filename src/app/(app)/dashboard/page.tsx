@@ -8,6 +8,8 @@ import {
 } from '@/components/ui'
 import { BarRow, Legend, LineChart, type Series } from '@/components/charts'
 import { avatarColors, initialsOf } from '@/lib/phone'
+import { PhoneCard } from '@/components/phone/PhoneCard'
+import { DeskBlock } from './DeskBlock'
 
 const SERIES: Series[] = [
   { key: 'sent', label: 'Sent', color: '#16A34A', width: 2.5 },
@@ -155,9 +157,11 @@ export default function DashboardPage() {
                 </div>
               )}
             </div>
-            <Button variant="primary" onClick={() => window.print()}>
-              Export report
-            </Button>
+            <span data-r="hide">
+              <Button variant="primary" onClick={() => window.print()}>
+                Export report
+              </Button>
+            </span>
           </>
         }
       />
@@ -168,9 +172,12 @@ export default function DashboardPage() {
         </div>
       )}
 
+      <PhoneCard />
+      <DeskBlock />
+
       {/* KPI grid */}
       <div
-        className="mb-5 grid gap-3.5"
+        className="w-tiles mb-5 grid gap-3.5"
         style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}
       >
         {(data ? kpis : Array.from({ length: 9 })).map((kpi: any, i) => (

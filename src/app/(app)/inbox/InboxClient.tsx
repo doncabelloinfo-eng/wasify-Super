@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { appendMessage, sessionWindow } from '@/lib/window'
@@ -10,10 +11,15 @@ import { kindTitle } from '@/lib/b2b/facts'
 import { replySubject } from '@/lib/email/text'
 import { Button, Modal, Pill, money, relTime, useToast } from '@/components/ui'
 import {
-  IconChevronLeft, IconPaperclip, IconPlus, IconSearch, IconSend, IconSmile, IconTemplates,
+  IconChevronLeft, IconPaperclip, IconPlus, IconSearch, IconSend, IconSmile, IconSpark, IconTemplates,
 } from '@/components/icons'
 import type { Agent, MessageTemplate } from '@/lib/types'
+import type { Written } from '@/lib/ai/assist'
+import type { VoiceNote } from '@/lib/ai/voice'
 import { AiBar } from './AiBar'
+import { ChatSummary } from './ChatSummary'
+import { MicButton } from './MicButton'
+import { VoiceText } from './VoiceText'
 
 const FILTERS = ['All', 'Unassigned', 'Mine', 'Open', 'Pending', 'Closed'] as const
 type Filter = (typeof FILTERS)[number]
@@ -64,8 +70,13 @@ type Msg = {
   status: string
   error_message: string | null
   is_internal_note: boolean
+  voice?: VoiceNote | null
   created_at: string
 }
+
+/** Text that goes out as it is; with `said` when Claude wrote it from that. */
+type Ready = { said?: string; meaning?: string; check?: string[] }
+const AI_WRITING = 'wasify-ai-writing'
 
 /** Notes are about the person, so they show in both of their threads. */
 const inThread = (m: Msg, channel: Channel) => m.is_internal_note || (m.channel ?? 'whatsapp') === channel
@@ -77,23 +88,30 @@ export function InboxClient({
   selfAgentId,
   cannedReplies,
   templates,
-  link,
   emailReady,
+  aiReady,
+  voiceReady,
 }: {
   agents: Agent[]
   selfAgentId: string | null
   cannedReplies: CannedReply[]
   templates: MessageTemplate[]
-  /** The chat an alert or a lead points to. */
-  link: { id: string; channel: Channel } | null
   emailReady: boolean
+  /** Claude has a key: summaries and AI writing work. */
+  aiReady: boolean
+  /** Speech to text has a key: voice notes and the microphone work. */
+  voiceReady: boolean
 }) {
   const toast = useToast()
 
-  const [channel, setChannel] = useState<Channel>(link?.channel ?? 'whatsapp')
+  // The address says what is open (/inbox?c=<chat>&ch=email&info=1), so alerts
+  // can link to a chat and Back on a phone goes from the chat to the list.
+  const params = useSearchParams()
+  const channel: Channel = params.get('ch') === 'email' ? 'email' : 'whatsapp'
+  const activeId = params.get('c')
+  const pane = !activeId ? 'list' : params.get('info') ? 'info' : 'thread'
   const [unread, setUnread] = useState<Record<Channel, number>>({ whatsapp: 0, email: 0 })
   const [convs, setConvs] = useState<Conv[] | null>(null)
-  const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Msg[]>([])
   const [loadingThread, setLoadingThread] = useState(false)
   const [filter, setFilter] = useState<Filter>('All')
@@ -105,9 +123,12 @@ export function InboxClient({
   const [subject, setSubject] = useState<string | null>(null)
   const [mode, setMode] = useState<'reply' | 'note'>('reply')
   const [sending, setSending] = useState(false)
+  const [aiWriting, setAiWriting] = useState(aiReady)
+  const [writing, setWriting] = useState(false)
+  /** Set once the draft is what the contact should read. */
+  const [ready, setReady] = useState<Ready | null>(null)
 
   const [compact, setCompact] = useState(false)
-  const [pane, setPane] = useState<'list' | 'thread' | 'info'>('list')
   const [templateOpen, setTemplateOpen] = useState(false)
   const [newChatOpen, setNewChatOpen] = useState(false)
 
@@ -117,6 +138,9 @@ export function InboxClient({
   /** What is on screen NOW, for answers that arrive after a switch. */
   const activeIdRef = useRef<string | null>(null)
   const channelRef = useRef<Channel>(channel)
+  const started = useRef(false)
+  /** Steps taken inside the inbox, so the arrow on screen can go back the same way. */
+  const steps = useRef(0)
   /** One id per email text, so sending the same one again cannot send it twice. */
   const requestRef = useRef({ text: '', id: '' })
 
@@ -146,10 +170,6 @@ export function InboxClient({
     setUnread(json.unread)
   }, [toast])
 
-  useEffect(() => {
-    loadConversations()
-  }, [loadConversations])
-
   const loadThread = useCallback(async (id: string) => {
     const shown = channelRef.current
     setLoadingThread(true)
@@ -162,54 +182,59 @@ export function InboxClient({
     }
   }, [])
 
+  /** Everything on this screen opens through its address. */
+  const go = useCallback((id: string | null, on: Channel, { step = false, info = false } = {}) => {
+    const q = new URLSearchParams({ ...(id ? { c: id } : {}), ...(on === 'email' ? { ch: 'email' } : {}), ...(info ? { info: '1' } : {}) }).toString()
+    if (step) steps.current++
+    window.history[step ? 'pushState' : 'replaceState'](null, '', `/inbox${q ? `?${q}` : ''}`)
+  }, [])
+
   const openConversation = useCallback(
-    async (id: string, on: Channel = channelRef.current) => {
-      const switched = on !== channelRef.current
-      activeIdRef.current = id
-      channelRef.current = on
-      setActiveId(id)
-      setChannel(on)
-      setMessages([])
-      setDraft('')
-      setSubject(null)
-      setMode('reply')
-      // Only a phone looks at this, and a link opens before we know it is one.
-      setPane('thread')
-      if (switched) {
-        setConvs(null)
-        setSelected(new Set())
-        loadConversations()
-      }
-      await loadThread(id)
-      // Clear the badge locally, then persist + send the read receipt.
-      setConvs((prev) => prev?.map((c) => (c.id === id ? { ...c, [on === 'email' ? 'email_unread' : 'unread_count']: 0 } : c)) ?? prev)
-      fetch(`/api/conversations/${id}/read?channel=${on}`, { method: 'POST' }).then(loadConversations).catch(() => {})
-    },
-    [loadThread, loadConversations]
+    // On a phone a chat covers the list, so it is a step Back can undo.
+    (id: string) => go(id, channelRef.current, { step: compact }),
+    [go, compact]
   )
 
-  function showInbox(on: Channel) {
-    if (on === channelRef.current) return
-    activeIdRef.current = null
-    channelRef.current = on
-    setChannel(on)
-    setActiveId(null)
+  /** The arrow on screen. A chat opened from an alert has nothing to go back to. */
+  function back() {
+    if (steps.current > 0) window.history.back()
+    else go(pane === 'info' ? activeId : null, channel)
+  }
+
+  useEffect(() => {
+    const onBack = () => (steps.current = Math.max(0, steps.current - 1))
+    window.addEventListener('popstate', onBack)
+    return () => window.removeEventListener('popstate', onBack)
+  }, [])
+
+  useEffect(() => {
+    const first = !started.current
+    const switched = channel !== channelRef.current
+    if (!first && !switched && activeId === activeIdRef.current) return
+    started.current = true
+    activeIdRef.current = activeId
+    channelRef.current = channel
     setMessages([])
     setDraft('')
     setSubject(null)
-    setSelected(new Set())
-    setConvs(null)
-    loadConversations()
-  }
+    setReady(null)
+    setMode('reply')
+    if (switched) {
+      setConvs(null)
+      setSelected(new Set())
+    }
+    if (first || switched) loadConversations()
+    if (!activeId) return
+    loadThread(activeId).then(() => {
+      // Clear the badge locally, then persist + send the read receipt.
+      setConvs((prev) => prev?.map((c) => (c.id === activeId ? { ...c, [channel === 'email' ? 'email_unread' : 'unread_count']: 0 } : c)) ?? prev)
+      return fetch(`/api/conversations/${activeId}/read?channel=${channel}`, { method: 'POST' }).then(loadConversations)
+    }).catch(() => {})
+  }, [activeId, channel, loadThread, loadConversations])
 
-  // Alerts link straight to a chat: /inbox?c=<conversation>&ch=email
-  const linked = useRef('')
-  const linkKey = link ? `${link.id} ${link.channel}` : ''
   useEffect(() => {
-    if (!link || linked.current === linkKey) return
-    linked.current = linkKey
-    openConversation(link.id, link.channel).then(loadConversations)
-  }, [link, linkKey, openConversation, loadConversations])
+    if (aiReady) setAiWriting(localStorage.getItem(AI_WRITING) !== '0')
+  }, [aiReady])
 
   /* ------------------------------ realtime ---------------------------- */
 
@@ -249,6 +274,22 @@ export function InboxClient({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
   }, [messages.length, activeId])
 
+  // The summary, a draft or the keyboard takes room from the chat; whoever was
+  // at the newest message stays there.
+  const chatOpen = !!activeId && !!convs
+  useEffect(() => {
+    const box = scrollRef.current
+    if (!box) return
+    let height = box.clientHeight
+    const watch = new ResizeObserver(() => {
+      const lost = height - box.clientHeight
+      height = box.clientHeight
+      if (lost > 0) box.scrollTop += lost
+    })
+    watch.observe(box)
+    return () => watch.disconnect()
+  }, [activeId, chatOpen, pane])
+
   /* ----------------------------- filtering ---------------------------- */
 
   const filtered = useMemo(() => {
@@ -283,12 +324,55 @@ export function InboxClient({
     ? !emailReady ? 'Email is not connected yet' : !active?.contacts?.email ? 'No email address is saved for this contact' : null
     : !active?.contacts?.phone ? 'No phone number is saved for this contact'
     : !win.open ? 'Window expired — send a template to re-open' : null
+  /** The draft is still the team's own words; the first press lets Claude write it. */
+  const toWrite = aiWriting && mode === 'reply' && !ready && !draft.startsWith('/')
+  const newestIn = [...messages].reverse().find((m) => m.sender_type === 'customer')?.id ?? null
 
   /* ------------------------------ actions ----------------------------- */
 
+  /** Turns what was typed or said into the message. Sends nothing. */
+  async function write(said: string) {
+    const id = activeId
+    const on = channel
+    if (!id || !said.trim() || writing) return
+    const here = () => activeIdRef.current === id && channelRef.current === on
+    setWriting(true)
+    try {
+      const res = await fetch(`/api/conversations/${id}/compose`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: said, channel: on, needs_subject: byEmail && !subjectText.trim() }),
+      })
+      const json: Written & { error?: string } = await res.json()
+      if (!here()) return
+      if (!res.ok) throw new Error(json.error)
+      setDraft(json.text)
+      if (json.subject) setSubject(json.subject)
+      setReady({ said, meaning: json.meaning, check: json.check })
+    } catch (e: any) {
+      if (here()) toast(e.message || 'AI writing did not work', 'red')
+    } finally {
+      setWriting(false)
+    }
+  }
+
+  function heard(text: string) {
+    const whole = [ready ? '' : draft.trim(), text].filter(Boolean).join(' ')
+    setReady(null)
+    setDraft(whole)
+    if (aiWriting && mode === 'reply') write(whole)
+  }
+
+  function changeDraft(text: string) {
+    setDraft(text)
+    // An emptied box starts over.
+    if (!text.trim()) setReady(null)
+  }
+
   async function send() {
     const text = draft.trim()
-    if (!text || !activeId || sending) return
+    if (!text || !activeId || sending || writing) return
+    if (toWrite) return write(text)
     if (mode === 'reply' && byEmail && !subjectText.trim()) {
       toast('Write a subject first', 'red')
       return
@@ -323,6 +407,7 @@ export function InboxClient({
       ])
     }
     setDraft('')
+    setReady(null)
 
     try {
       const res = await fetch(`/api/conversations/${activeId}/messages`, {
@@ -334,7 +419,10 @@ export function InboxClient({
 
       if (!res.ok) {
         // An email can be long; never make somebody write it again.
-        if (kind === 'email') setDraft(text)
+        if (kind === 'email') {
+          setDraft(text)
+          setReady({})
+        }
         setMessages((prev) =>
           prev.map((m) =>
             m.id === optimisticId ? { ...m, status: 'failed', error_message: json.error } : m
@@ -352,7 +440,10 @@ export function InboxClient({
       }
       loadConversations()
     } catch (e: any) {
-      if (kind === 'email') setDraft(text)
+      if (kind === 'email') {
+        setDraft(text)
+        setReady({})
+      }
       setMessages((prev) =>
         prev.map((m) => (m.id === optimisticId ? { ...m, status: 'failed', error_message: e.message } : m))
       )
@@ -492,7 +583,7 @@ export function InboxClient({
                   key={key}
                   role="tab"
                   aria-selected={channel === key}
-                  onClick={() => showInbox(key)}
+                  onClick={() => key !== channel && go(null, key)}
                   className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 py-1.5 text-[12.5px] font-semibold"
                   style={{
                     background: channel === key ? 'var(--w-card)' : 'transparent',
@@ -653,12 +744,16 @@ export function InboxClient({
         <div className="flex min-w-0 flex-1 flex-col" style={{ background: 'var(--w-chatbg)' }}>
           {!active ? (
             <div className="flex flex-1 items-center justify-center px-6 text-center">
-              <div>
-                <div className="text-[15px] font-semibold">Select a conversation</div>
-                <div className="mt-1 text-[13px]" style={{ color: 'var(--w-muted)' }}>
-                  Pick a chat on the left, or start a new one.
+              {activeId && !convs ? (
+                <div className="text-[13px]" style={{ color: 'var(--w-muted)' }}>Opening the chat…</div>
+              ) : (
+                <div>
+                  <div className="text-[15px] font-semibold">{activeId ? 'This chat is not here any more' : 'Select a conversation'}</div>
+                  <div className="mt-1 text-[13px]" style={{ color: 'var(--w-muted)' }}>
+                    {activeId ? <Button size="sm" onClick={back}>Back to the inbox</Button> : 'Pick a chat on the left, or start a new one.'}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           ) : (
             <>
@@ -668,7 +763,8 @@ export function InboxClient({
               >
                 {compact && (
                   <button
-                    onClick={() => setPane('list')}
+                    onClick={back}
+                    aria-label="Back to the list"
                     className="cursor-pointer border-0 bg-transparent p-1"
                     style={{ color: 'var(--w-muted)' }}
                   >
@@ -696,7 +792,7 @@ export function InboxClient({
 
                 {(byEmail ? active.contacts?.phone : active.contacts?.email) && (
                   <button
-                    onClick={() => openConversation(active.id, byEmail ? 'whatsapp' : 'email')}
+                    onClick={() => go(active.id, byEmail ? 'whatsapp' : 'email')}
                     className="cursor-pointer whitespace-nowrap border-0 bg-transparent text-[12px] font-semibold"
                     style={{ color: '#16A34A' }}
                   >
@@ -707,6 +803,7 @@ export function InboxClient({
                 <select
                   value={active.assigned_to ?? ''}
                   onChange={(e) => assign(e.target.value || null)}
+                  data-r="roomy"
                   className={`cursor-pointer rounded-lg border px-2 py-1 text-[12px] ${compact ? 'min-w-0 flex-1' : ''}`}
                   style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
                 >
@@ -721,6 +818,7 @@ export function InboxClient({
                 <select
                   value={active.status}
                   onChange={(e) => setStatus(e.target.value)}
+                  data-r="roomy"
                   className={`cursor-pointer rounded-lg border px-2 py-1 text-[12px] ${compact ? 'min-w-0 flex-1' : ''}`}
                   style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
                 >
@@ -731,7 +829,7 @@ export function InboxClient({
 
                 {compact && (
                   <button
-                    onClick={() => setPane('info')}
+                    onClick={() => go(active.id, channel, { step: true, info: true })}
                     className="cursor-pointer whitespace-nowrap border-0 bg-transparent text-[12px] font-semibold"
                     style={{ color: '#16A34A' }}
                   >
@@ -740,7 +838,9 @@ export function InboxClient({
                 )}
               </div>
 
-              <div ref={scrollRef} className="w-chat-canvas min-h-0 flex-1 overflow-y-auto px-[22px] py-[18px]">
+              {aiReady && <ChatSummary key={active.id} conversationId={active.id} newest={newestIn} />}
+
+              <div ref={scrollRef} className={`w-chat-canvas min-h-0 flex-1 overflow-y-auto py-[18px] ${compact ? 'px-3' : 'px-[22px]'}`}>
                 {loadingThread && messages.length === 0 && (
                   <div className="flex flex-col gap-2">
                     {Array.from({ length: 5 }).map((_, i) => (
@@ -759,6 +859,8 @@ export function InboxClient({
                       key={m.id}
                       message={m}
                       showDivider={needsDivider(messages[i - 1], m)}
+                      voiceReady={voiceReady}
+                      onVoice={(voice) => setMessages((prev) => prev.map((p) => (p.id === m.id ? { ...p, voice } : p)))}
                     />
                   ))}
                 </div>
@@ -801,7 +903,10 @@ export function InboxClient({
                     {cannedMatches.slice(0, 5).map((c) => (
                       <button
                         key={c.id}
-                        onClick={() => setDraft(c.body)}
+                        onClick={() => {
+                          setDraft(c.body)
+                          setReady({})
+                        }}
                         className="block w-full cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1.5 text-left"
                       >
                         <span
@@ -825,6 +930,7 @@ export function InboxClient({
                   onUse={(text) => {
                     setMode('reply')
                     setDraft(text)
+                    setReady({})
                   }}
                   onSent={() => {
                     loadThread(active.id)
@@ -854,10 +960,49 @@ export function InboxClient({
                   >
                     Internal note
                   </button>
-                  <span className="ml-auto text-[11px]" style={{ color: 'var(--w-muted)' }}>
+                  {aiReady && mode === 'reply' && (
+                    <button
+                      role="switch"
+                      aria-checked={aiWriting}
+                      title="Write or speak in any language. AI writes it in the customer's language, and you see it before it goes."
+                      onClick={() => {
+                        localStorage.setItem(AI_WRITING, aiWriting ? '0' : '1')
+                        setAiWriting(!aiWriting)
+                      }}
+                      className="flex cursor-pointer items-center gap-1 rounded-full border-0 px-2.5 py-[3px] text-[11.5px] font-semibold"
+                      style={{ background: aiWriting ? 'var(--w-infotint)' : 'var(--w-canvas)', color: aiWriting ? '#2563EB' : 'var(--w-muted)' }}
+                    >
+                      <IconSpark size={13} /> AI writing {aiWriting ? 'on' : 'off'}
+                    </button>
+                  )}
+                  <span data-r="hide" className="ml-auto text-[11px]" style={{ color: 'var(--w-muted)' }}>
                     Type / for canned replies
                   </span>
                 </div>
+
+                {ready?.said && (
+                  <div className="mb-2 max-h-40 overflow-y-auto rounded-[10px] border px-3 py-2 text-[12.5px] leading-relaxed" style={{ background: 'var(--w-infotint)', borderColor: 'var(--w-border)' }}>
+                    <div className="flex items-center gap-2">
+                      <b className="flex-1" style={{ color: '#2563EB' }}>What this message says</b>
+                      <button
+                        onClick={() => {
+                          setDraft(ready.said!)
+                          setReady(null)
+                        }}
+                        className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold"
+                        style={{ color: '#2563EB' }}
+                      >
+                        Undo
+                      </button>
+                    </div>
+                    {ready.meaning}
+                    {!!ready.check?.length && (
+                      <div className="mt-1 font-semibold" style={{ color: '#B45309' }}>
+                        Check before sending: you did not say {ready.check.join(', ')}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {byEmail && mode === 'reply' && !blocked && (
                   <input
@@ -894,6 +1039,7 @@ export function InboxClient({
                   )}
                   <button
                     title="Emoji"
+                    data-r="hide"
                     onClick={() => setDraft((d) => `${d}🙂`)}
                     className="cursor-pointer border-0 bg-transparent p-1"
                     style={{ color: 'var(--w-muted)' }}
@@ -902,16 +1048,21 @@ export function InboxClient({
                   </button>
                   <button
                     title="Attach"
+                    data-r="hide"
                     disabled
                     className="border-0 bg-transparent p-1 opacity-40"
                     style={{ color: 'var(--w-muted)', cursor: 'not-allowed' }}
                   >
                     <IconPaperclip size={18} />
                   </button>
+                  {voiceReady && !(mode === 'reply' && blocked) && (
+                    <MicButton key={`${active.id} ${channel}`} onText={heard} onError={(t) => toast(t, 'red')} />
+                  )}
 
                   <textarea
                     value={draft}
-                    onChange={(e) => setDraft(e.target.value)}
+                    readOnly={writing}
+                    onChange={(e) => changeDraft(e.target.value)}
                     onKeyDown={(e) => {
                       // An email has paragraphs, so there Enter is a new line.
                       const go = byEmail && mode === 'reply' ? e.ctrlKey || e.metaKey : !e.shiftKey
@@ -925,20 +1076,22 @@ export function InboxClient({
                     placeholder={
                       mode === 'note'
                         ? 'Write an internal note — use @ to mention an agent'
-                        : blocked ?? (byEmail ? 'Write your email… Ctrl + Enter sends it' : 'Type a message…')
+                        : blocked ?? (aiWriting ? 'Write or say it in any language…' : byEmail ? 'Write your email… Ctrl + Enter sends it' : 'Type a message…')
                     }
-                    className={`max-h-56 min-h-[24px] resize-none border-0 bg-transparent text-[13.5px] outline-none disabled:cursor-not-allowed ${byEmail && mode === 'reply' ? 'order-first w-full px-1' : 'flex-1'}`}
+                    className={`field-sizing-content max-h-56 min-h-[24px] min-w-0 resize-none border-0 bg-transparent text-[13.5px] outline-none disabled:cursor-not-allowed ${byEmail && mode === 'reply' ? 'order-first w-full px-1' : 'flex-1'}`}
                   />
 
                   <Button
                     variant="primary"
                     size="sm"
                     onClick={send}
-                    loading={sending}
+                    loading={sending || writing}
                     disabled={!draft.trim() || (mode === 'reply' && !!blocked)}
-                    style={{ borderRadius: 999, padding: '7px 10px', marginLeft: 'auto' }}
+                    aria-label={toWrite ? 'Write it with AI' : 'Send'}
+                    title={toWrite ? 'AI writes it in the customer\'s language. Nothing is sent yet.' : 'Send'}
+                    style={{ borderRadius: 999, padding: '7px 10px', marginLeft: 'auto', ...(toWrite ? { background: '#2563EB', borderColor: '#2563EB' } : {}) }}
                   >
-                    <IconSend size={15} />
+                    {toWrite ? <IconSpark size={15} /> : <IconSend size={15} />}
                   </Button>
                 </div>
               </div>
@@ -952,7 +1105,7 @@ export function InboxClient({
         <ContactPanel
           conversation={active}
           compact={compact}
-          onBack={() => setPane('thread')}
+          onBack={back}
           onToast={toast}
         />
       )}
@@ -970,7 +1123,8 @@ export function InboxClient({
         onClose={() => setNewChatOpen(false)}
         onCreated={async (id) => {
           setNewChatOpen(false)
-          await openConversation(id)
+          openConversation(id)
+          await loadConversations()
         }}
       />
     </div>
@@ -1014,7 +1168,12 @@ function sourceOf(m: Msg): string | null {
   return m.sender_type === 'bot' ? 'Automatic' : null
 }
 
-function MessageBubble({ message: m, showDivider }: { message: Msg; showDivider: boolean }) {
+function MessageBubble({ message: m, showDivider, voiceReady, onVoice }: {
+  message: Msg
+  showDivider: boolean
+  voiceReady: boolean
+  onVoice: (voice: VoiceNote) => void
+}) {
   const outbound = m.sender_type !== 'customer'
   const mail = m.channel === 'email'
   const source = sourceOf(m)
@@ -1070,7 +1229,14 @@ function MessageBubble({ message: m, showDivider }: { message: Msg; showDivider:
               />
             )}
 
-            {(m.content_type === 'document' || m.content_type === 'audio' || m.content_type === 'video') && (
+            {m.content_type === 'audio' && mediaSrc(m) && (
+              <audio controls preload="none" src={mediaSrc(m)!} className="mb-1 h-10 w-[min(280px,62vw)]" />
+            )}
+            {m.content_type === 'audio' && m.media_url && !outbound && (
+              <VoiceText messageId={m.id} voice={m.voice} canRead={voiceReady} onRead={onVoice} />
+            )}
+
+            {(m.content_type === 'document' || m.content_type === 'video' || (m.content_type === 'audio' && !m.media_url)) && (
               <div
                 className="mb-1 flex items-center gap-2 rounded-md px-2 py-1.5"
                 style={{ background: 'rgba(0,0,0,.05)' }}

@@ -303,6 +303,8 @@ function ChatbotScreen() {
               />
             </div>
 
+            {data.ai.key && <KeyTest />}
+
             {data.handoffs.length > 0 && (
               <>
                 <div
@@ -351,6 +353,50 @@ function ChatbotScreen() {
 }
 
 /* ------------------------------------------------------------------ */
+
+/** Asks Claude four things about an invented salon. Nobody receives anything. */
+function KeyTest() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [results, setResults] = useState<Array<{ name: string; ok: boolean; asked: string; answer: string; ms: number }>>([])
+
+  async function run() {
+    setBusy(true)
+    setError('')
+    setResults([])
+    try {
+      const res = await fetch('/api/chatbot/test', { method: 'POST' })
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json) throw new Error(json?.error ?? 'The test did not finish. Try again.')
+      setResults(json.results)
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-4">
+      <Button size="sm" onClick={run} disabled={busy}>
+        {busy ? 'Asking Claude…' : 'Test the Claude key'}
+      </Button>
+      <span className="ml-2.5 text-[12px]" style={{ color: 'var(--w-muted)' }}>
+        Uses an invented salon. Nobody receives anything.
+      </span>
+      {error && <div className="mt-2 text-[12.5px]" style={{ color: '#B91C1C' }}>{error}</div>}
+      {results.map((r) => (
+        <div key={r.name} className="mt-3 text-[12.5px]">
+          <div className="flex items-center gap-2 font-semibold">
+            {r.name} <Pill tone={r.ok ? 'green' : 'amber'}>{r.ok ? `Works, ${(r.ms / 1000).toFixed(1)} s` : 'Failed'}</Pill>
+          </div>
+          <div style={{ color: 'var(--w-muted)' }}>{r.asked}</div>
+          <div className="whitespace-pre-line">{r.answer}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 function Simulator() {
   const [text, setText] = useState('')

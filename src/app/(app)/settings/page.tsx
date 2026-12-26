@@ -6,6 +6,7 @@ import {
   Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, relTime, useToast,
 } from '@/components/ui'
 import { IconPlus, IconTrash } from '@/components/icons'
+import { PhoneApp } from '@/components/phone/PhoneApp'
 import { formatPhone } from '@/lib/phone'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -16,7 +17,7 @@ const TIMEZONES = [
   'Asia/Dubai', 'Asia/Karachi', 'Asia/Kolkata', 'UTC',
 ]
 
-const SECTIONS = ['Business profile', 'Business hours', 'Team', 'Canned replies', 'Suppression list', 'Danger zone'] as const
+const SECTIONS = ['Business profile', 'Phone app', 'Business hours', 'Team', 'Canned replies', 'Suppression list', 'Danger zone'] as const
 
 export default function SettingsPage() {
   return (
@@ -52,6 +53,7 @@ function SettingsScreen() {
 
   useEffect(() => {
     load()
+    if (new URLSearchParams(window.location.search).get('s') === 'phone') setSection('Phone app')
   }, [load])
 
   const set = (k: string, v: any) => setForm((f: any) => ({ ...f, [k]: v }))
@@ -111,7 +113,9 @@ function SettingsScreen() {
         ))}
       </div>
 
-      {!data ? (
+      {section === 'Phone app' ? (
+        <PhoneApp />
+      ) : !data ? (
         <TableSkeleton rows={6} cols={3} />
       ) : (
         <>

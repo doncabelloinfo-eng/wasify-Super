@@ -359,6 +359,62 @@ html[data-dark] .w-chat-canvas {
   }
 }
 
+/* Tab bar at the bottom of the phone app. */
+.w-tabbar {
+  display: none;
+}
+@media (max-width: 900px) {
+  .w-tabbar {
+    display: flex;
+    flex: none;
+    background: var(--w-card);
+    border-top: 1px solid var(--w-border);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .w-tabbar > * {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 56px;
+    border: 0;
+    background: transparent;
+    font: 600 10.5px 'Inter', system-ui, sans-serif;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .w-tabcount {
+    position: absolute;
+    left: 13px;
+    top: -5px;
+    min-width: 17px;
+    padding: 1px 4px;
+    border-radius: 999px;
+    background: #16a34a;
+    color: #fff;
+    font-size: 10px;
+    text-align: center;
+  }
+  /* An open chat gets the whole screen, like in WhatsApp. */
+  [data-chat] .w-tabbar,
+  [data-chat] [data-r='topbar'] {
+    display: none;
+  }
+  /* With the keyboard up there is only room for the chat and what is typed. */
+  @media (max-height: 560px) {
+    [data-r='roomy'],
+    .w-tabbar {
+      display: none;
+    }
+  }
+  .w-tiles {
+    grid-template-columns: 1fr 1fr !important;
+    gap: 10px !important;
+  }
+}
+
 /* Respect the notch / home indicator on iOS. */
 .w-safe-bottom {
   padding-bottom: max(12px, env(safe-area-inset-bottom));

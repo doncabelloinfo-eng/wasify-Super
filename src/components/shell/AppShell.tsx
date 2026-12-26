@@ -2,10 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
 import { Sidebar, NAV_ITEMS } from './Sidebar'
 import { Topbar, type ShellNotification } from './Topbar'
 import { supabaseBrowser } from '@/lib/supabase/client'
+import { IconDashboard, IconMail, IconMenu, IconStore, IconWhatsApp } from '@/components/icons'
+import { alertsOffQuietly, registerWorker } from '@/lib/push-client'
+import { countUnread, type Unread } from '@/lib/window'
 
 export type ShellContext = {
   userName: string
@@ -15,7 +18,7 @@ export type ShellContext = {
   whatsappConnected: boolean
   qualityRating: string | null
   messagingTier: string | null
-  unreadCount: number
+  unread: Unread
   notifications: ShellNotification[]
 }
 
@@ -24,7 +27,12 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
   const [expanded, setExpanded] = useState(true)
   const [dark, setDark] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
-  const [unread, setUnread] = useState(ctx.unreadCount)
+  const [counts, setCounts] = useState(ctx.unread)
+  const unread = counts.whatsapp + counts.email
+  const params = useSearchParams()
+  const byEmail = pathname === '/inbox' && params.get('ch') === 'email'
+  /** On a phone an open chat takes the whole screen. */
+  const inChat = pathname === '/inbox' && !!params.get('c')
   const [notifs, setNotifs] = useState<ShellNotification[]>(ctx.notifications)
 
   // Collapse the rail on narrow desktop, exactly like the prototype.
@@ -55,6 +63,13 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
   }, [])
 
   useEffect(() => setMenuOpen(false), [pathname])
+  useEffect(registerWorker, [])
+
+  const markRead = useCallback((ids: string[]) => {
+    const read_at = new Date().toISOString()
+    setNotifs((prev) => prev.map((n) => (ids.includes(n.id) ? { ...n, read_at } : n)))
+    supabaseBrowser().from('notifications').update({ read_at }).in('id', ids).then(({ error }) => error && console.error(error.message))
+  }, [])
 
   // While the sheet is open: Escape closes it, and the page behind must not
   // scroll — otherwise a phone scrolls the content under the overlay.
@@ -79,7 +94,7 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
 
     const refreshUnread = async () => {
       const { data } = await sb.from('conversations').select('unread_count, email_unread')
-      setUnread((data ?? []).reduce((sum: number, r: any) => sum + (r.unread_count ?? 0) + (r.email_unread ?? 0), 0))
+      if (data) setCounts(countUnread(data))
     }
 
     const channel = sb
@@ -109,6 +124,7 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
   return (
     <div
       className="w-app-root flex h-screen w-full overflow-hidden"
+      data-chat={inChat || undefined}
       style={{ background: 'var(--w-canvas)' }}
     >
       <Sidebar expanded={expanded} onToggle={() => setExpanded((v) => !v)} unread={unread} />
@@ -123,6 +139,7 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
           userName={ctx.userName}
           userEmail={ctx.userEmail}
           notifications={notifs}
+          onRead={markRead}
           dark={dark}
           onToggleDark={toggleDark}
           onOpenMobileNav={() => setMenuOpen((v) => !v)}
@@ -184,6 +201,15 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
                 )
               })}
 
+              <Link
+                href="/settings?s=phone"
+                onClick={() => setMenuOpen(false)}
+                className="flex min-h-12 items-center px-3 text-[15px] font-medium no-underline"
+                style={{ color: '#16A34A' }}
+              >
+                Phone app and alerts ›
+              </Link>
+
               {/* Theme + sign-out live in the topbar on desktop, but those
                   buttons are cramped on a phone — surface them here too. */}
               <div className="mt-1.5 flex gap-2 px-1 pt-2" style={{ borderTop: '1px solid var(--w-border)' }}>
@@ -196,6 +222,7 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
                 </button>
                 <button
                   onClick={async () => {
+                    await alertsOffQuietly()
                     await supabaseBrowser().auth.signOut()
                     window.location.href = '/login'
                   }}
@@ -230,6 +257,27 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
         <div id="w-screen-area" className="flex min-h-0 min-w-0 flex-1">
           {children}
         </div>
+
+        <nav className="w-tabbar" aria-label="Main">
+          {[
+            { href: '/dashboard', label: 'Home', Icon: IconDashboard, on: pathname === '/dashboard', count: 0 },
+            { href: '/inbox', label: 'WhatsApp', Icon: IconWhatsApp, on: pathname === '/inbox' && !byEmail, count: counts.whatsapp },
+            { href: '/inbox?ch=email', label: 'Email', Icon: IconMail, on: byEmail, count: counts.email },
+            { href: '/leads', label: 'Leads', Icon: IconStore, on: pathname === '/leads', count: 0 },
+          ].map(({ href, label, Icon, on, count }) => (
+            <Link key={href} href={href} aria-current={on ? 'page' : undefined} style={{ color: on ? '#16A34A' : 'var(--w-muted)' }}>
+              <span className="relative">
+                <Icon size={22} />
+                {count > 0 && <span className="w-tabcount">{count > 99 ? '99+' : count}</span>}
+              </span>
+              {label}
+            </Link>
+          ))}
+          <button onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen} style={{ color: menuOpen ? '#16A34A' : 'var(--w-muted)' }}>
+            <IconMenu size={22} />
+            More
+          </button>
+        </nav>
       </div>
     </div>
   )

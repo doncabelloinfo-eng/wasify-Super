@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { phonesMatch, sanitizePhone, isValidPhone } from '@/lib/phone'
+import { sendPush } from '@/lib/push'
 
 /**
  * THE contact/conversation dedupe path.
@@ -229,7 +230,7 @@ export async function logActivity(
   }
 }
 
-/** Push a bell notification. Also non-critical. */
+/** Bell in the app and alert on the phone. Also non-critical. */
 export async function notify(
   db: DB,
   userId: string,
@@ -242,4 +243,5 @@ export async function notify(
   } catch {
     /* non-critical */
   }
+  await sendPush(userId, { title: kind === 'error' ? 'Wasify: check this' : 'Wasify', body: text, link: link ?? '/dashboard' })
 }

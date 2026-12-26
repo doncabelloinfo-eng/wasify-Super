@@ -159,7 +159,7 @@ export async function forgetLead(db: any, userId: string, contactId: string, own
   await db.from('contacts')
     .update({ name: null, email: null, company: null, city: null, postcode: null, chat_summary: null, chat_summary_at: null })
     .eq('id', contactId).eq('user_id', userId)
-  await db.from('conversations').update({ last_message_text: null, unread_count: 0, email_last_text: null, email_unread: 0, status: 'closed' }).eq('contact_id', contactId).eq('user_id', userId)
+  await db.from('conversations').update({ last_message_text: null, unread_count: 0, email_last_text: null, email_unread: 0, ai_summary: null, ai_summary_for: null, status: 'closed' }).eq('contact_id', contactId).eq('user_id', userId)
   await db.from('ai_replies').delete().eq('contact_id', contactId).eq('user_id', userId)
   await db.from('chatbot_handoffs').delete().eq('contact_id', contactId).eq('user_id', userId)
   const deals = own.map((l) => l.deal_id).filter(Boolean)

@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { AppShell, type ShellContext } from '@/components/shell/AppShell'
+import { countUnread } from '@/lib/window'
 
 export const dynamic = 'force-dynamic'
 
@@ -33,7 +34,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     supabase.from('conversations').select('unread_count, email_unread'),
     supabase
       .from('notifications')
-      .select('id, kind, text, created_at, read_at')
+      .select('id, kind, text, link, created_at, read_at')
       .order('created_at', { ascending: false })
       .limit(15),
   ])
@@ -47,7 +48,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     whatsappConnected: wa?.connection_status === 'connected',
     qualityRating: wa?.quality_rating ? (QUALITY[wa.quality_rating] ?? wa.quality_rating) : null,
     messagingTier: wa?.messaging_tier ? (TIER[wa.messaging_tier] ?? wa.messaging_tier) : null,
-    unreadCount: (convRes.data ?? []).reduce((sum, r: any) => sum + (r.unread_count ?? 0) + (r.email_unread ?? 0), 0),
+    unread: countUnread(convRes.data),
     notifications: (notifRes.data ?? []) as ShellContext['notifications'],
   }
 

@@ -125,6 +125,7 @@ export function AiBar({
 
       {state.handoff && (
         <div
+          data-r="roomy"
           className="max-h-44 overflow-y-auto rounded-[10px] border px-3 py-2.5 text-[12.5px] leading-relaxed"
           style={{ background: 'var(--w-ambertint)', borderColor: '#FDE68A', color: '#92400E' }}
         >

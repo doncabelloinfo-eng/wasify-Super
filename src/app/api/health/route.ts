@@ -5,6 +5,7 @@ import { encryptionKeyStatus, serviceRoleStatus } from '@/lib/config'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+export const maxDuration = 120
 
 /**
  * Configuration check.
@@ -63,8 +64,17 @@ async function databaseStatus(): Promise<{ ok: boolean; message: string | null }
   }
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   const env = process.env
+
+  // Test deployments sit behind the Vercel login, so there it is safe to let
+  // ?ai=1 spend a few cents on asking Claude. The live app has a button for it.
+  if (env.VERCEL_ENV === 'preview' && new URL(request.url).searchParams.get('ai') === '1') {
+    const { agentConfigured, agentModel } = await import('@/lib/ai/agent')
+    const { testClaude } = await import('@/lib/ai/selftest')
+    return NextResponse.json({ key: agentConfigured(), model: agentModel(), results: agentConfigured() ? await testClaude() : [] })
+  }
+
   const site = siteUrlStatus()
   const encryption = encryptionKeyStatus()
   const serviceRole = serviceRoleStatus()

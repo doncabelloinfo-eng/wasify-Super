@@ -1,27 +1,33 @@
 import type { MetadataRoute } from 'next'
 
 /**
- * Makes Wasify installable from the browser's "Add to Home Screen", so on a
- * phone it launches full-screen with no browser chrome — which is what the
- * three-pane inbox needs to feel like an app rather than a page.
+ * What Chrome installs on the phone. It opens full screen with its own icon;
+ * a long press on the icon goes straight to an inbox.
  *
- * start_url is "/" on purpose: that route sends phones to the Inbox and
- * desktops to the Dashboard (see components/LandingRedirect.tsx).
+ * Reachable without a session (see middleware.ts): browsers ask for it without
+ * cookies, and a redirect to /login means "this site is not an app".
  */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Wasify — WhatsApp CRM',
+    id: '/',
+    name: 'Wasify',
     short_name: 'Wasify',
-    description: 'WhatsApp inbox, COD confirmation and cart recovery for Shopify merchants.',
-    start_url: '/',
+    description: 'WhatsApp and email inbox, leads and dashboard.',
+    start_url: '/dashboard',
     scope: '/',
     display: 'standalone',
     orientation: 'portrait-primary',
     background_color: '#0B1F16',
     theme_color: '#0B1F16',
     icons: [
-      { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-      { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+    shortcuts: [
+      { name: 'WhatsApp inbox', short_name: 'WhatsApp', url: '/inbox', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+      { name: 'Email inbox', short_name: 'Email', url: '/inbox?ch=email', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+      { name: 'B2B leads', short_name: 'Leads', url: '/leads', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
     ],
   }
 }
