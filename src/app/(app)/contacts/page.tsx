@@ -670,7 +670,7 @@ const EXPORT_PAGE = 500
 const CONSENT: Record<string, string> = { opted_in: 'Agreed', opted_out: 'Said stop' }
 /** What happened, as written in consent_events. The form agrees to an answer on their request, not to offers. */
 const CONSENT_EVENT: Record<string, string> = {
-  opt_in: 'Agreed', opt_out: 'Said stop', resubscribe: 'Taken off the stop list', lead_contact: 'Asked us to contact them',
+  opt_in: 'Agreed', opt_out: 'Said stop', resubscribe: 'Taken off the stop list', lead_contact: 'Asked us to contact them', lead_calls: 'Agreed to phone calls, also by an AI voice',
 }
 
 const IMPORT_FIELDS = [

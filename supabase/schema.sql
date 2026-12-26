@@ -221,7 +221,7 @@ create table if not exists public.consent_events (
   id          uuid primary key default gen_random_uuid(),
   user_id     uuid not null references auth.users(id) on delete cascade,
   contact_id  uuid not null references public.contacts(id) on delete cascade,
-  event       text not null,                 -- opt_in | opt_out | resubscribe
+  event       text not null,                 -- opt_in | opt_out | resubscribe | lead_contact | lead_calls
   source      text,                          -- website popup | checkout | whatsapp STOP | manual | import
   detail      text,
   keyword     text,                          -- the STOP word they actually sent, if any
@@ -1852,6 +1852,14 @@ alter table public.b2b_config add column if not exists email_webhook_secret   te
 alter table public.b2b_config add column if not exists company_request_enabled boolean not null default false;
 
 alter table public.b2b_leads  add column if not exists account_active_at timestamptz;
+
+-- The one Meta form leads are taken from, and what each of its checkboxes
+-- means. A tick for calls is stored apart: it never follows from the other.
+alter table public.b2b_config add column if not exists lead_form_id    text;
+alter table public.b2b_config add column if not exists lead_form_name  text;
+alter table public.b2b_config add column if not exists lead_form_boxes jsonb   not null default '[]'::jsonb;
+alter table public.b2b_leads  add column if not exists call_consent    boolean not null default false;
+alter table public.b2b_leads  add column if not exists consent_answers jsonb   not null default '[]'::jsonb;
 
 -- One conversation per contact, two inboxes. The WhatsApp columns keep their
 -- meaning: an email must never move the 24-hour window.

@@ -23,7 +23,7 @@ export const TOOLS: Anthropic.Tool[] = [
       properties: {
         name: text('Nombre de la persona'),
         email: text('Email'),
-        segment: { type: 'string', enum: ['SAL', 'TIE', 'DIS'], description: 'SAL salón, barbería o profesional por su cuenta; TIE tienda; DIS distribuidor' },
+        segment: { type: 'string', enum: ['SAL', 'TIE', 'DIS'], description: 'SAL salón o barbería; TIE tienda; DIS distribuidor. Sin local o sin negocio: no lo rellenes' },
         business_name: text('Nombre del negocio'),
         postal_code: text('Código postal español, 5 cifras'),
         address: text('Dirección de envío completa'),
@@ -166,13 +166,14 @@ async function updateContact(state: ToolState, input: Record<string, unknown>) {
     if (cp) leadPatch.postal_code = cp
     else rejected.push('postal_code: no es un código postal español')
   }
+  const segment = ['SAL', 'TIE', 'DIS'].includes(String(input.segment)) ? (input.segment as Segment) : null
   if (Array.isArray(input.kit_products)) {
     const items = input.kit_products.map((p) => str(p, 120)).filter(Boolean) as string[]
-    if (items.length > OFFER.kitItems) rejected.push(`kit_products: el kit lleva ${OFFER.kitItems} productos como máximo`)
+    if (items.length && (segment ?? state.lead?.segment) === 'DIS') rejected.push('kit_products: los distribuidores no reciben kit')
+    else if (items.length > OFFER.kitItems) rejected.push(`kit_products: el kit lleva ${OFFER.kitItems} productos como máximo`)
     else if (items.length) leadPatch.kit_products = items
   }
 
-  const segment = ['SAL', 'TIE', 'DIS'].includes(String(input.segment)) ? (input.segment as Segment) : null
   const lead = segment || Object.keys(leadPatch).length ? await leadOf(state) : state.lead
 
   if (leadPatch.business_name) contactPatch.company = leadPatch.business_name

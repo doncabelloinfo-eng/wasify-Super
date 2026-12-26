@@ -5,11 +5,13 @@ import { amountsIn, checkReply, percentagesIn } from '@/lib/ai/guard'
 import { conversationBrief, systemPrompt, transcriptLine } from '@/lib/ai/prompt'
 import { splitHistory } from '@/lib/ai/agent'
 import { TOOLS } from '@/lib/ai/tools'
+import { mayCallWithAi } from '@/lib/b2b/calls'
 import { stageEventBody } from '@/lib/b2b/capi'
 import { planCleanup, storageLevel } from '@/lib/b2b/cleanup'
 import { MESSAGES, messageFor, messageVars, renderMessage, STAGES, templateDrafts } from '@/lib/b2b/facts'
-import { parseMetaLead, segmentFromAnswer, spanishPhone, spanishPostalCode } from '@/lib/b2b/form'
+import { boxUse, parseMetaLead, rehearseForm, segmentFromAnswer, spanishPhone, spanishPostalCode, type ConsentBox } from '@/lib/b2b/form'
 import { isWorkingTime, nextFollowupSlot, workingMinutes } from '@/lib/b2b/hours'
+import { sendLeadMessage } from '@/lib/b2b/jobs'
 import { noteWithSummary } from '@/lib/b2b/shopify'
 
 const ok = { segment: 'SAL' as const, toolAmounts: [] as number[], introduced: true }
@@ -75,6 +77,12 @@ describe('what the agent is told', () => {
     expect(systemPrompt()).not.toMatch(/2026|\bundefined\b|\bnull\b/)
   })
 
+  it('never speaks of a minimum order, and keeps the kit away from distributors', () => {
+    for (const text of [systemPrompt(), ...templateDrafts().map((t) => t.body_text)]) expect(text).not.toMatch(/desde 1 unidad|m[ií]nimo/i)
+    expect(systemPrompt()).toContain('Distribuidores: no reciben el kit gratis')
+    for (const kind of ['W1', 'W2', 'M9']) expect(messageFor(kind, 'DIS')!.body).not.toMatch(/kit/i)
+  })
+
   it('shows who wrote what, including the team and the templates', () => {
     expect(transcriptLine(msg({ sender_type: 'agent', content: 'Te llamo mañana' }))).toContain('Persona del equipo: Te llamo mañana')
     expect(transcriptLine(msg({ sender_type: 'bot', content: 'Hola', template_name: 'b2b_m1_bienvenida' }))).toContain('Plantilla automática: Hola')
@@ -112,28 +120,125 @@ describe('what the agent is told', () => {
   })
 })
 
+/** A database that answers every question about a table with the same rows. */
+const tables = (rows: Record<string, any[]>) => ({
+  from: (table: string) => {
+    const data = rows[table] ?? []
+    const q: any = new Proxy({}, { get: (_t, k) =>
+      k === 'then' ? (done: any) => done({ data, error: null })
+        : k === 'maybeSingle' || k === 'single' ? async () => ({ data: data[0] ?? null, error: null })
+        : () => q })
+    return q
+  },
+})
+
+describe('what a lead has agreed to', () => {
+  const lead = { id: 'l', user_id: 'u', contact_id: 'c', source: 'meta_form', segment: 'SAL', stage: 'nuevo', consent: true, call_consent: true, is_test: false, closed_at: null, created_at: '2026-12-26T10:00:00Z' }
+  const contact = { id: 'c', phone: '34612345678', opt_in_status: 'unknown', is_blocked: false }
+  const call = (l: any, c: any = {}, extra: any = {}) => mayCallWithAi(tables({ b2b_leads: l ? [{ ...lead, ...l }] : [], contacts: [{ ...contact, ...c }], ...extra }), 'u', 'c')
+
+  it('lets an AI call only after a yes to calls', async () => {
+    expect(await call({})).toEqual({ ok: true, phone: '34612345678' })
+    for (const call_consent of [false, null, undefined, 'true', 1]) expect(await call({ call_consent })).toMatchObject({ ok: false })
+  })
+  it('does not let an AI call anybody who left, is closed, is a test or is unknown', async () => {
+    for (const no of [call({}, { opt_in_status: 'opted_out' }), call({}, { is_blocked: true }), call({}, { phone: null }), call({ is_test: true }), call({ closed_at: '2026-12-26' }), call(null),
+      call({}, {}, { suppression_list: [{ phone: '34612345678' }] })]) expect(await no).toMatchObject({ ok: false })
+  })
+  it('sends no message of ours when the form gave no permission', async () => {
+    const send = (l: any) => sendLeadMessage(tables({ contacts: [contact], conversations: [{ id: 'v', last_inbound_at: null }] }), { ...lead, ...l }, 'M1')
+    expect(await send({ consent: false })).toEqual({ result: 'cancel', reason: 'the form gave no permission for WhatsApp and email' })
+  })
+})
+
 describe('Meta form', () => {
   const lead = (fields: Record<string, string>, extra: any = {}) => ({
     id: '1', field_data: Object.entries(fields).map(([name, v]) => ({ name, values: [v] })), ...extra,
   })
 
-  it('maps every answer of the kit form', () => {
-    const p = parseMetaLead(lead({
-      '¿qué_tipo_de_negocio_tienes?': 'Peluquería o salón', 'nombre_del_negocio': 'Salón Ana', 'código_postal_del_negocio': '28013',
-      'instagram_o_google_maps': '@salonana', 'full_name': 'Ana Ruiz', 'phone_number': '612345678', 'email': 'Ana@Example.com',
-    }, { custom_disclaimer_responses: [{ checkbox_key: 'c', is_checked: '1' }] }))
-    expect(p).toMatchObject({
-      name: 'Ana Ruiz', phone: '34612345678', email: 'ana@example.com', businessName: 'Salón Ana', postalCode: '28013',
-      link: '@salonana', segment: 'SAL', consent: true, noBusiness: false, isTest: false,
-    })
+  // DEMO_DC_B2B_ES_ALL_v1: one form for everybody. The box keys are invented
+  // here; the real ones are read from the form when it is chosen in Setup.
+  const boxes: ConsentBox[] = [
+    { key: 'box_a', text: 'Acepto la política de privacidad y que Don Cabello me contacte por WhatsApp y email.', required: true, use: 'contact' },
+    { key: 'box_b', text: 'Acepto recibir llamadas, también de un asistente de voz con IA.', required: false, use: 'call' },
+  ]
+  const ticks = (a?: string, b?: string) => ({
+    custom_disclaimer_responses: [...(a == null ? [] : [{ checkbox_key: 'box_a', is_checked: a }]), ...(b == null ? [] : [{ checkbox_key: 'box_b', is_checked: b }])],
+  })
+  const person = { 'nombre_del_negocio': 'Casa Ana', 'código_postal_del_negocio': '28013', email: 'Ana@Example.com', full_name: 'Ana Ruiz', phone_number: '612345678' }
+  const type = '¿qué_tipo_de_negocio_tienes?'
+
+  it.each([
+    ['a salon', 'Peluquería o salón', 'peluquería_o_salón', 'SAL', 'peluquería o salón'],
+    ['a barbershop', 'Barbería', 'barbería', 'SAL', 'barbería'],
+    ['a shop', 'Tienda', 'tienda', 'TIE', 'tienda'],
+  ])('reads %s, as words and as a key', (_who, words, key, segment, typed) => {
+    for (const answer of [words, key]) {
+      const p = parseMetaLead(lead({ [type]: answer, ...person }, ticks('1', '1')), boxes)
+      expect(p).toMatchObject({
+        name: 'Ana Ruiz', phone: '34612345678', email: 'ana@example.com', businessName: 'Casa Ana', postalCode: '28013',
+        segment, notALead: false, consent: true, callConsent: true, isTest: false,
+      })
+      expect(p.businessType!.toLowerCase()).toBe(typed)
+    }
   })
 
-  it('knows a person without a business, a test lead and a distributor', () => {
-    expect(parseMetaLead(lead({ 'tipo_de_negocio': 'No tengo negocio' }))).toMatchObject({ noBusiness: true, segment: null })
+  it('reads a distributor, as words and as a key', () => {
+    for (const [answer, points] of [['Distribuidor o mayorista', 'Menos de 10'], ['distribuidor_o_mayorista', 'menos_de_10']]) {
+      const p = parseMetaLead(lead({
+        [type]: answer, '¿a_cuántos_puntos_de_venta_suministras?': points, '¿en_qué_provincias_trabajas?': 'Madrid y Toledo', ...person,
+      }, ticks('1', '')), boxes)
+      expect(p).toMatchObject({ segment: 'DIS', provinces: 'Madrid y Toledo', postalCode: '28013', notALead: false, consent: true, callConsent: false })
+      expect(p.salesPoints!.toLowerCase()).toBe('menos de 10')
+    }
+  })
+
+  it('is not a lead without a business or without premises', () => {
+    for (const answer of ['No tengo negocio', 'no_tengo_negocio', 'Trabajo por mi cuenta, sin local', 'trabajo_por_mi_cuenta,_sin_local']) {
+      expect(parseMetaLead(lead({ [type]: answer, ...person })), answer).toMatchObject({ notALead: true, segment: null })
+    }
     expect(parseMetaLead(lead({ full_name: '<test lead: dummy data for full_name>' })).isTest).toBe(true)
-    expect(parseMetaLead(lead({ full_name: 'Luis' }), 'DC_B2B_ES_DISTRIB_v1').segment).toBe('DIS')
-    expect(segmentFromAnswer('Barbería')).toBe('SAL')
     expect(segmentFromAnswer('Tienda de cosmética')).toBe('TIE')
+    expect(segmentFromAnswer(null)).toBeNull()
+  })
+
+  it('keeps the two consents apart, and never reads calls from anything else', () => {
+    const both = (extra: any, known = boxes) => {
+      const p = parseMetaLead(lead({ [type]: 'Tienda', ...person }, extra), known)
+      return [p.consent, p.callConsent]
+    }
+    expect(both(ticks('1', '1'))).toEqual([true, true])
+    expect(both(ticks('1', ''))).toEqual([true, false])
+    expect(both(ticks('', '1'))).toEqual([false, true])
+    // Meta may answer for the optional box alone: the form cannot be sent without the other.
+    expect(both(ticks(undefined, ''))).toEqual([true, false])
+    expect(both({})).toEqual([true, false])
+    // Keys nobody has told us about.
+    expect(both({ custom_disclaimer_responses: [{ checkbox_key: 'other', is_checked: '1' }] }, [{ ...boxes[0], required: false }, boxes[1]])).toEqual([false, false])
+    expect(both(ticks('1', '1'), [])).toEqual([false, false])
+  })
+
+  it('knows a checkbox by its words, and calls only from one that may stay empty', () => {
+    expect(boxes.map((b) => boxUse(b.text, b.required))).toEqual(['contact', 'call'])
+    expect(boxUse('Acepto que me llamen por teléfono', false)).toBe('call')
+    expect(boxUse('Acepto que me contacten por WhatsApp y me llamen', true)).toBe('contact')
+    expect(boxUse('Acepto recibir llamadas', true)).toBeNull()
+    expect(boxUse('Quiero la newsletter', false)).toBeNull()
+  })
+
+  it('rehearses a form before it is used', () => {
+    const option = (value: string) => ({ value, key: value.toLowerCase().replace(/ /g, '_') })
+    const questions = [
+      { key: type, type: 'CUSTOM', options: ['Peluquería o salón', 'Barbería', 'Tienda', 'Distribuidor o mayorista', 'Trabajo por mi cuenta, sin local', 'No tengo negocio', 'Otro'].map(option) },
+      { key: '¿a_cuántos_puntos_de_venta_suministras?', type: 'CUSTOM', options: ['Menos de 10', '10-50'].map(option) },
+      { key: 'nombre_del_negocio', type: 'CUSTOM' }, { key: 'código_postal_del_negocio', type: 'CUSTOM' },
+      { key: 'email', type: 'EMAIL' }, { key: 'full_name', type: 'FULL_NAME' }, { key: 'phone_number', type: 'PHONE' },
+    ]
+    const good = rehearseForm(questions)
+    expect(good.answers.map((a) => a.becomes)).toEqual(['SAL', 'SAL', 'TIE', 'DIS', 'closed', 'closed', null])
+    expect(good.missing).toEqual([])
+    expect(rehearseForm(questions.filter((q) => !/postal|EMAIL/.test(q.key + q.type))).missing).toEqual(['postal code', 'email'])
+    expect(rehearseForm([])).toEqual({ answers: [], missing: ['type of business', 'business name', 'postal code', 'full name', 'phone', 'email'] })
   })
 
   it('normalises Spanish phones and postal codes', () => {

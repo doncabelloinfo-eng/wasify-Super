@@ -284,8 +284,11 @@ export async function sendLeadMessage(db: any, lead: any, kind: string): Promise
     .eq('id', conversationId)
     .maybeSingle()
 
+  const wrote = [conv?.last_inbound_at, conv?.email_last_inbound_at].some((at) => at && at > lead.created_at)
+  // Somebody who writes to us may be answered. Otherwise the tick in the form decides.
+  if (lead.source === 'meta_form' && !lead.consent && !wrote) return { result: 'cancel', reason: 'the form gave no permission for WhatsApp and email' }
   if (def.nudge) {
-    if ([conv?.last_inbound_at, conv?.email_last_inbound_at].some((at) => at && at > lead.created_at)) return { result: 'cancel', reason: 'they replied' }
+    if (wrote) return { result: 'cancel', reason: 'they replied' }
     if (conv?.assigned_to || conv?.ai_paused) return { result: 'cancel', reason: 'a person is handling this chat' }
   }
 

@@ -109,6 +109,7 @@ export async function PATCH(request: Request) {
 
     const next = { ...current, ...patch }
     if (patch.intake_enabled && (!next.page_id || !next.page_access_token)) badRequest('Choose the Page in Integrations first')
+    if (patch.intake_enabled && !next.lead_form_id) badRequest('Choose the lead form first')
     if (patch.capi_enabled && (!next.dataset_id || !next.capi_access_token)) badRequest('Choose the dataset in Integrations first')
     if (next.email_enabled && (!next.email_address || !next.email_api_key)) {
       if (patch.email_enabled) badRequest('Save the sender address and the Resend key first')

@@ -104,6 +104,7 @@ export async function POST(request: Request, { params }: Params) {
       case 'move': {
         if (!isStageKey(body.stage)) badRequest('Unknown stage')
         if (body.stage === 'kit_enviado') {
+          if (lead.segment === 'DIS') badRequest('Distributors get no kit')
           if (!lead.verified_at) badRequest('Verify the business first — a kit never goes out before that')
           const url = trackingLink(body.tracking_url ?? lead.tracking_url)
           if (!url) badRequest('Paste the tracking link of the kit first')

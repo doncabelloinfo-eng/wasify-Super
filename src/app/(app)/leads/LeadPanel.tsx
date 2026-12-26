@@ -151,7 +151,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
               <Select className="w-[210px]" aria-label="Stage" value={lead.stage} disabled={!!busy} onChange={(e) => startMove(e.target.value as StageKey)}>
                 {STAGES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </Select>
-              {lead.verified_at && stageIndex(lead.stage) < stageIndex('kit_enviado') && (
+              {lead.segment !== 'DIS' && lead.verified_at && stageIndex(lead.stage) < stageIndex('kit_enviado') && (
                 <Button variant="primary" disabled={!!busy} onClick={() => startMove('kit_enviado')}>Kit sent…</Button>
               )}
             </div>
@@ -210,10 +210,10 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
                 </>
               )}
             </div>
-            <label className="mt-3 block">
+            {form.segment !== 'DIS' && <label className="mt-3 block">
               <span className="mb-1.5 block text-[12.5px] font-medium">Kit products, one per line (up to {OFFER.kitItems})</span>
               <textarea rows={3} lang="es" spellCheck={false} value={kit} onChange={(e) => setKit(e.target.value)} className="w-full resize-y rounded-lg border px-3 py-2 text-[13px] outline-none" style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }} />
-            </label>
+            </label>}
             <div className="mt-2.5 flex flex-wrap gap-2">
               <Button variant="primary" disabled={!unsaved} loading={busy === 'save'} onClick={() => run('save', null, 'Details saved')}>Save details</Button>
               {lead.segment !== 'DIS' && lead.postal_code && (
@@ -261,8 +261,13 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
           <Section title="Where it came from">
             <div style={{ color: 'var(--w-muted)' }}>
               {[lead.campaign_name, lead.adset_name, lead.ad_name, lead.form_name].filter(Boolean).join(' › ') || (LEAD_SOURCE[lead.source]?.long ?? 'Meta form')} · {dateTime(lead.submitted_at ?? lead.created_at)}
-              {lead.consent && ' · accepted to be contacted'}
             </div>
+            {lead.source === 'meta_form' && !lead.is_test && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                <Pill tone={lead.consent ? 'green' : 'red'}>{lead.consent ? 'WhatsApp and email: agreed' : 'WhatsApp and email: no permission found'}</Pill>
+                <Pill tone={lead.call_consent ? 'green' : 'gray'}>{lead.call_consent ? 'Phone calls: agreed, also by an AI voice' : 'Phone calls: did not agree'}</Pill>
+              </div>
+            )}
             {lead.raw_answers?.length > 0 && (
               <details className="mt-1.5">
                 <summary className="cursor-pointer">Form answers</summary>

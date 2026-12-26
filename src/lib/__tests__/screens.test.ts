@@ -14,6 +14,7 @@ describe('the messages a stage change sends', () => {
   })
   it('leaves a distributor to a person', () => {
     expect(kinds({ segment: 'DIS' }, 'verificado')).toEqual([])
+    expect(kinds({ segment: 'DIS', tracking_url: 'https://x.es/1' }, 'kit_enviado')).toEqual([]) // no kit for them
     expect(kinds({ segment: 'SAL' }, 'verificado')).toEqual(['M4'])
   })
   it('offers what fits the account they have', () => {

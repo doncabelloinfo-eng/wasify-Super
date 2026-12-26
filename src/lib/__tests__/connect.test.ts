@@ -5,6 +5,7 @@ import { join } from 'path'
 import { encrypt } from '@/lib/crypto'
 import { appIdOf, maySpeakFor, metaApp, webhookSigner } from '@/lib/meta/app'
 import { chooseNumber, choosePage } from '@/lib/meta/choose'
+import { readForm } from '@/lib/meta/form'
 import { findAssets, inspectToken, type TokenInfo } from '@/lib/meta/token'
 import { safeNext } from '@/lib/safe-next'
 import { missingScopes, SHOPIFY_SCOPES } from '@/lib/shopify/admin'
@@ -37,11 +38,11 @@ function meta(answers: Array<[string, unknown, number?]>) {
   return calls
 }
 
-/** A database that only remembers what was written to it. */
-function database() {
+/** A database that only remembers what was written to it, and may hold one saved row. */
+function database(row: any = null) {
   const writes: Array<{ table: string; row: any }> = []
-  const chain: any = { eq: () => chain, then: (done: any) => done({ data: null, error: null }) }
-  const db = { from: (table: string) => ({ upsert: (row: any) => (writes.push({ table, row }), chain), update: (row: any) => (writes.push({ table, row }), chain) }) }
+  const chain: any = { eq: () => chain, maybeSingle: async () => ({ data: row }), then: (done: any) => done({ data: null, error: null }) }
+  const db = { from: (table: string) => ({ select: () => chain, upsert: (row: any) => (writes.push({ table, row }), chain), update: (row: any) => (writes.push({ table, row }), chain) }) }
   return { db, writes }
 }
 
@@ -167,6 +168,32 @@ describe('choosing a number or a Page', () => {
     const calls = meta([...page, ['10080/subscriptions', { data: [{ object: 'page', callback_url: 'https://desk.test.app/api/meta/webhook', fields: [{ name: 'feed' }] }] }], ['POST 10080/subscriptions', { success: true }], ['POST 71/subscribed_apps', { success: true }]])
     await choosePage({ db, userId: 'me', app: APP, token: 'EAA', info: INFO }, '71', 'verify')
     expect(calls.find((c) => c.method === 'POST' && c.path === '10080/subscriptions')!.body).toMatchObject({ object: 'page', fields: 'leadgen,feed', verify_token: 'verify' })
+  })
+  it('forgets the lead form when another Page is chosen, and keeps it for the same one', async () => {
+    const saved = { page_id: '70', lead_form_id: '5', lead_form_name: 'Old', lead_form_boxes: [{ key: 'a' }], intake_enabled: true }
+    for (const [page_id, reset] of [['70', true], ['71', false]] as const) {
+      const { db, writes } = database({ ...saved, page_id })
+      meta([...page, ['10080/subscriptions', { data: [] }], ['POST 10080/subscriptions', { success: true }], ['POST 71/subscribed_apps', { success: true }]])
+      expect(await choosePage({ db, userId: 'me', app: APP, token: 'EAA', info: INFO }, '71', 'verify')).toMatchObject({ ok: true })
+      if (reset) expect(writes[0].row).toMatchObject({ lead_form_id: null, lead_form_boxes: [], intake_enabled: false })
+      else expect(writes[0].row).not.toHaveProperty('lead_form_id')
+      vi.restoreAllMocks()
+    }
+  })
+  it('reads a form with the checkbox keys Meta gives', async () => {
+    meta([['5', {
+      id: '5', name: 'DEMO_DC_B2B_ES_ALL_v1',
+      questions: [{ key: 'tipo_de_negocio', type: 'CUSTOM', options: [{ key: 'tienda', value: 'Tienda' }] }],
+      legal_content: { id: '9', custom_disclaimer: { checkboxes: [
+        { key: 'k1', text: 'Acepto que me contacten por WhatsApp y email', is_required: true },
+        { key: 'k2', text: 'Acepto recibir llamadas de un asistente de voz', is_required: false },
+      ] } },
+    }], ['6', { id: '6', name: 'No boxes', questions: [] }]])
+    const read = await readForm('5', 'EAApage')
+    expect(read).toMatchObject({ ok: true, form: { name: 'DEMO_DC_B2B_ES_ALL_v1', answers: [{ text: 'Tienda', becomes: 'TIE' }] } })
+    expect(read.ok && read.form.boxes.map((b) => [b.key, b.required, b.use])).toEqual([['k1', true, 'contact'], ['k2', false, 'call']])
+    expect(await readForm('6', 'EAApage')).toMatchObject({ ok: true, form: { boxes: [], answers: [] } })
+    expect(await readForm('7', 'EAApage')).toMatchObject({ ok: false })
   })
   it('saves nothing when the forms cannot be read', async () => {
     const { db, writes } = database()

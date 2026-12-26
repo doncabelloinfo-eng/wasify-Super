@@ -12,9 +12,6 @@ import { ensureB2bPipeline, moveLead } from './stages'
 export const LEAD_FIELDS =
   'id,created_time,form_id,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,field_data,custom_disclaimer_responses'
 
-const CONSENT_TEXT =
-  'Acepto la política de privacidad y que Don Cabello me contacte por WhatsApp y email sobre mi solicitud profesional.'
-
 /** Meta sends "2026-12-26T10:00:00+0000" from the API and seconds elsewhere. */
 function submittedAt(v: string | number | undefined): string {
   const d = typeof v === 'number' || /^\d+$/.test(String(v ?? '')) ? new Date(Number(v) * 1000) : new Date(String(v ?? ''))
@@ -81,11 +78,10 @@ export async function refreshZone(db: any, lead: any) {
 export async function saveMetaLead(
   db: any,
   config: B2bConfig,
-  lead: MetaLead,
-  formName: string | null
+  lead: MetaLead
 ): Promise<{ status: 'created' | 'exists'; id?: string }> {
   const userId = config.user_id
-  const p = parseMetaLead(lead, formName)
+  const p = parseMetaLead(lead, config.lead_form_boxes)
 
   const { data: inserted, error } = await db
     .from('b2b_leads')
@@ -95,7 +91,7 @@ export async function saveMetaLead(
       is_test: p.isTest,
       meta_lead_id: String(lead.id),
       form_id: lead.form_id ?? null,
-      form_name: formName,
+      form_name: config.lead_form_name,
       campaign_id: lead.campaign_id ?? null,
       campaign_name: lead.campaign_name ?? null,
       adset_id: lead.adset_id ?? null,
@@ -105,6 +101,8 @@ export async function saveMetaLead(
       submitted_at: submittedAt(lead.created_time),
       raw_answers: lead.field_data ?? [],
       consent: p.consent,
+      call_consent: p.callConsent,
+      consent_answers: lead.custom_disclaimer_responses ?? [],
       segment: p.segment,
       business_type: p.businessType,
       business_name: p.businessName,
@@ -164,13 +162,14 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
     if (open) {
       await db.from('b2b_leads').update({ contact_id: contact.id, duplicate_of: open.id }).eq('id', lead.id)
       const fill: Record<string, unknown> = {}
-      for (const k of ['business_name', 'business_type', 'postal_code', 'link', 'provinces', 'sales_points']) {
+      // A tick given later counts; an empty box later takes nothing back.
+      for (const k of ['business_name', 'business_type', 'postal_code', 'link', 'provinces', 'sales_points', 'consent', 'call_consent']) {
         if (!open[k] && lead[k]) fill[k] = lead[k]
       }
       if (Object.keys(fill).length) await db.from('b2b_leads').update(fill).eq('id', open.id)
       if (!open.segment && lead.segment) await setSegment(db, open, lead.segment)
       await requestCompany(db, { ...open, ...fill })
-      await recordConsent(db, lead, contact)
+      await recordConsent(db, config, lead, contact)
       await notify(db, userId, 'info', `${who} sent the form again. It was added to the lead you already have.`, `/leads?id=${open.id}`)
       return
     }
@@ -178,10 +177,10 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
     const { error } = await db.from('b2b_leads').update({ contact_id: contact.id }).eq('id', lead.id)
     if (error) throw new Error(`lead contact: ${error.message}`)
     lead.contact_id = contact.id
-    await recordConsent(db, lead, contact)
+    await recordConsent(db, config, lead, contact)
   }
 
-  if (p.noBusiness) {
+  if (p.notALead) {
     await attachDeal(db, lead, who)
     await moveLead(db, userId, lead, 'no_cualificado')
     return
@@ -204,13 +203,14 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
   const { data: saved } = lead.contact_id ? await db.from('contacts').select('phone, email').eq('id', lead.contact_id).maybeSingle() : { data: null }
   const first = lead.segment === 'DIS' ? 'W1' : 'M1'
   let note = ''
-  if (!saved?.phone && !(await canEmailLead(db, lead, saved?.email))) {
+  if (!lead.consent) note = 'The permission for WhatsApp and email was not found in the form, so nothing was sent.'
+  else if (!saved?.phone && !(await canEmailLead(db, lead, saved?.email))) {
     note = saved?.email ? 'No valid phone number. Contact them by email.' : 'No valid phone number and no email.'
-  } else if (saved.phone && (await isSuppressed(db, userId, saved.phone))) note = 'This number said STOP before, so nothing was sent.'
+  } else if (saved?.phone && (await isSuppressed(db, userId, saved.phone))) note = 'This number said STOP before, so nothing was sent.'
   else {
-    await enqueueJob(db, lead, saved.phone ? first : `E:${first}`, { held: !config.first_message_enabled })
+    await enqueueJob(db, lead, saved?.phone ? first : `E:${first}`, { held: !config.first_message_enabled })
     if (!config.first_message_enabled) note = 'The first message is switched off, so nothing was sent.'
-    else if (!saved.phone) note = 'No valid phone number, so the first message went by email.'
+    else if (!saved?.phone) note = 'No valid phone number, so the first message went by email.'
   }
   await runDueJobs(db, { leadId: lead.id })
   // After the message on purpose: Shopify may be slow, the lead is waiting.
@@ -218,10 +218,10 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
 
   if (lead.segment === 'DIS') {
     await db.from('deals')
-      .update({ next_action: `Call ${who}`, next_action_at: new Date().toISOString() })
+      .update({ next_action: `${lead.call_consent ? 'Call' : 'Write to'} ${who}`, next_action_at: new Date().toISOString() })
       .eq('id', lead.deal_id)
     await alertOwner(db, userId, {
-      who, reason: 'distributor lead, call them',
+      who, reason: lead.call_consent ? 'distributor lead, call them' : 'distributor lead, write to them: they did not agree to calls',
       summary: [lead.sales_points && `Points of sale: ${lead.sales_points}`, lead.provinces && `Area: ${lead.provinces}`, note].filter(Boolean).join('. '),
       link, urgent: true,
     })
@@ -248,19 +248,21 @@ export async function requestCompany(db: any, lead: any) {
   }
 }
 
-async function recordConsent(db: any, lead: any, contact: { id: string; phone: string }) {
-  if (!lead.consent) return
+async function recordConsent(db: any, config: B2bConfig, lead: any, contact: { id: string; phone: string }) {
   // Permission to answer THIS request. It is not a marketing opt-in, so
-  // contacts.opt_in_status is deliberately left alone.
-  const { error } = await db.from('consent_events').insert({
+  // contacts.opt_in_status is deliberately left alone. Each permission is a
+  // record of its own, with the words that stood next to its box.
+  const given = config.lead_form_boxes.filter((b) => (b.use === 'contact' && lead.consent) || (b.use === 'call' && lead.call_consent))
+  if (!given.length) return
+  const { error } = await db.from('consent_events').insert(given.map((b) => ({
     user_id: lead.user_id,
     contact_id: contact.id,
-    event: 'lead_contact',
+    event: b.use === 'call' ? 'lead_calls' : 'lead_contact',
     source: `Meta form ${lead.form_name ?? ''}`.trim(),
     detail: `Meta lead ${lead.meta_lead_id}, ${lead.submitted_at}`,
-    consent_text: CONSENT_TEXT,
+    consent_text: b.text,
     phone: contact.phone,
-  })
+  })))
   if (error) console.error('[leads] consent not recorded', error.message)
 }
 
@@ -332,24 +334,16 @@ export async function onContactOptedOut(db: any, userId: string, contactId: stri
 /* Meta: one lead, and the 15-minute safety net                        */
 /* ------------------------------------------------------------------ */
 
-export async function fetchAndSaveLead(db: any, config: B2bConfig, leadgenId: string, formId?: string | null) {
+/** `other_form`: it came from a form nobody chose, so it was left at Meta. */
+export async function fetchAndSaveLead(db: any, config: B2bConfig, leadgenId: string, formId?: string | null): Promise<{ status: 'created' | 'exists' | 'other_form'; id?: string }> {
   const token = secretOf(config.page_access_token)
   if (!token) throw new Error('the Page access token is missing')
   const res = await graphFetch<MetaLead>(leadgenId, token, { query: { fields: LEAD_FIELDS } })
   if (!res.ok) throw new Error(res.error.message)
 
   const id = res.data.form_id ?? formId ?? null
-  let formName: string | null = null
-  if (id) {
-    const { data: known } = await db
-      .from('b2b_leads').select('form_name').eq('user_id', config.user_id).eq('form_id', id).not('form_name', 'is', null).limit(1).maybeSingle()
-    formName = known?.form_name ?? null
-    if (!formName) {
-      const form = await graphFetch<{ name?: string }>(id, token, { query: { fields: 'name' } })
-      if (form.ok) formName = form.data.name ?? null
-    }
-  }
-  return saveMetaLead(db, config, { ...res.data, form_id: id ?? undefined }, formName)
+  if (!config.lead_form_id || String(id) !== config.lead_form_id) return { status: 'other_form' }
+  return saveMetaLead(db, config, { ...res.data, form_id: config.lead_form_id })
 }
 
 /**
@@ -358,7 +352,7 @@ export async function fetchAndSaveLead(db: any, config: B2bConfig, leadgenId: st
  * look-back would turn one outage into lost leads.
  */
 export async function pollMetaLeads(db: any): Promise<{ checked: number; recovered: number; errors: string[] }> {
-  const { data: tenants } = await db.from('b2b_config').select('user_id').eq('intake_enabled', true).not('page_id', 'is', null)
+  const { data: tenants } = await db.from('b2b_config').select('user_id').eq('intake_enabled', true).not('lead_form_id', 'is', null)
   const out = { checked: 0, recovered: 0, errors: [] as string[] }
 
   for (const t of tenants ?? []) {
@@ -371,27 +365,20 @@ export async function pollMetaLeads(db: any): Promise<{ checked: number; recover
       const last = config.last_polled_at ? new Date(config.last_polled_at).getTime() : started.getTime()
       const since = Math.floor(Math.min(last, started.getTime()) / 1000) - 86_400
 
-      const forms = await graphFetch<{ data: Array<{ id: string; name: string }> }>(`${config.page_id}/leadgen_forms`, token, {
-        query: { fields: 'id,name', limit: '100' },
+      const leads = await graphFetch<{ data: MetaLead[] }>(`${config.lead_form_id}/leads`, token, {
+        query: {
+          fields: LEAD_FIELDS,
+          limit: '100',
+          filtering: JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: since }]),
+        },
       })
-      if (!forms.ok) throw new Error(forms.error.message)
-
-      for (const form of forms.data.data ?? []) {
-        const leads = await graphFetch<{ data: MetaLead[] }>(`${form.id}/leads`, token, {
-          query: {
-            fields: LEAD_FIELDS,
-            limit: '100',
-            filtering: JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: since }]),
-          },
-        })
-        if (!leads.ok) throw new Error(leads.error.message)
-        for (const lead of leads.data.data ?? []) {
-          // Whatever the filter did, never import a form's whole history.
-          if (new Date(submittedAt(lead.created_time)).getTime() / 1000 < since) continue
-          out.checked++
-          const saved = await saveMetaLead(db, config, { ...lead, form_id: lead.form_id ?? form.id }, form.name)
-          if (saved.status === 'created') out.recovered++
-        }
+      if (!leads.ok) throw new Error(leads.error.message)
+      for (const lead of leads.data.data ?? []) {
+        // Whatever the filter did, never import a form's whole history.
+        if (new Date(submittedAt(lead.created_time)).getTime() / 1000 < since) continue
+        out.checked++
+        const saved = await saveMetaLead(db, config, { ...lead, form_id: config.lead_form_id! })
+        if (saved.status === 'created') out.recovered++
       }
     } catch (e: any) {
       problem = String(e?.message ?? e)

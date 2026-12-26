@@ -88,8 +88,15 @@ export async function POST(request: Request) {
 async function receive(db: any, userId: string, value: any, logId: string | undefined) {
   const started = Date.now()
   let error: string | null = null
+  let elsewhere = false
   try {
-    await fetchAndSaveLead(db, await getB2bConfig(db, userId), String(value.leadgen_id), value.form_id ? String(value.form_id) : null)
+    const saved = await fetchAndSaveLead(db, await getB2bConfig(db, userId), String(value.leadgen_id), value.form_id ? String(value.form_id) : null)
+    if (saved.status === 'other_form') {
+      // A new campaign form that nobody chose here would otherwise lose its leads without a word.
+      elsewhere = true
+      error = `From form ${value.form_id ?? 'unknown'}, which is not the one chosen in Leads > Setup`
+      await notify(db, userId, 'warning', `A lead arrived from another Meta form (${value.form_id ?? 'unknown'}) and was not saved. If that form is the right one, choose it in Leads > Setup: leads of the last 24 hours are then fetched.`, '/leads?tab=setup')
+    }
   } catch (e: any) {
     error = String(e?.message ?? e)
     console.error('[meta-webhook] lead not saved', value.leadgen_id, error)
@@ -97,6 +104,6 @@ async function receive(db: any, userId: string, value: any, logId: string | unde
   }
   if (logId) {
     await db.from('whatsapp_webhook_events')
-      .update({ status: error ? 'failed' : 'processed', error, duration_ms: Date.now() - started }).eq('id', logId)
+      .update({ status: elsewhere ? 'ignored' : error ? 'failed' : 'processed', error, duration_ms: Date.now() - started }).eq('id', logId)
   }
 }

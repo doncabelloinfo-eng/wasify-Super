@@ -1,3 +1,4 @@
+import { getB2bConfig } from '@/lib/b2b/config'
 import { encrypt } from '@/lib/crypto'
 import { siteUrl } from '@/lib/site-url'
 import { fetchNumberLimit, fetchPhoneNumberInfo, graphFetch, subscribeWebhook } from '@/lib/whatsapp/graph'
@@ -44,12 +45,15 @@ export async function choosePage({ db, userId, app, token }: Ctx, pageId: string
   const forms = await graphFetch<{ data: any[] }>(`${pageId}/leadgen_forms`, pageToken, { query: { fields: 'id,name', limit: '50' } })
   if (!forms.ok) return { ok: false, error: `The token opens the Page but cannot read its lead forms: ${forms.error.message}` }
 
+  // A form belongs to its Page, so another Page starts without one.
+  const before = await getB2bConfig(db, userId)
+  const noForm = before.lead_form_id && before.page_id !== pageId ? { lead_form_id: null, lead_form_name: null, lead_form_boxes: [], intake_enabled: false } : {}
   const { error } = await db.from('b2b_config').upsert(
-    { user_id: userId, page_id: pageId, page_name: page.data.name, page_access_token: encrypt(pageToken), last_error: null }, { onConflict: 'user_id' }
+    { user_id: userId, page_id: pageId, page_name: page.data.name, page_access_token: encrypt(pageToken), last_error: null, ...noForm }, { onConflict: 'user_id' }
   )
   if (error) return { ok: false, error: taken(error, 'Page') }
 
-  const notes = [forms.data.data?.length ? `${forms.data.data.length} lead forms found.` : 'The Page has no lead form yet.']
+  const notes = [forms.data.data?.length ? 'Now choose the lead form in Leads > Setup.' : 'The Page has no lead form yet.']
   const { note: held, elsewhere } = await pointPageNewsHere(app, verifyToken, replace)
   const news = held ? null : await graphFetch(`${pageId}/subscribed_apps`, pageToken, { method: 'POST', query: { subscribed_fields: 'leadgen' } })
   if (held) notes.push(held)

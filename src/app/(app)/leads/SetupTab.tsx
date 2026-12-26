@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { MESSAGES, templateTitle } from '@/lib/b2b/facts'
+import { LeadForm } from './LeadForm'
 import { Button, Card, CardTitle, ErrorState, Input, Pill, Select, Table, TableSkeleton, Td, Th, Toggle, dateTime, num, useToast, type PillTone } from '@/components/ui'
 
 const TEMPLATE_TONE: Record<string, PillTone> = { APPROVED: 'green', PENDING: 'amber', REJECTED: 'red', PAUSED: 'red' }
@@ -101,7 +102,7 @@ export function SetupTab() {
   const approved = data.templates.filter((t: any) => t.status === 'APPROVED').length
   const hasEmail = !!c.has_email_key && !!c.email_address
   const steps: Array<[string, string, boolean, string]> = [
-    ['meta', 'Meta lead form', !!c.page_name, 'Choose the Page in Integrations'],
+    ['meta', 'Meta lead form', !!c.page_name && !!c.lead_form_id, c.page_name ? 'Choose the form' : 'Choose the Page in Integrations'],
     ['templates', 'WhatsApp templates', approved === data.templates.length, `${approved} of ${data.templates.length} approved`],
     ['email', 'Email', hasEmail && !!c.email_enabled, hasEmail ? 'Switched off' : 'Add the Resend key'],
     ['ai', 'AI agent', !!data.ai.key, 'Add the Claude key in Vercel'],
@@ -133,9 +134,10 @@ export function SetupTab() {
       <Part id="meta">
         <CardTitle title="1. Meta lead form" sub="New leads arrive within seconds, with a check every 15 minutes for any that were missed" right={c.page_name ? <Pill tone="green">{c.page_name}</Pill> : <Pill>Not connected</Pill>} />
         <div className="text-[13px]">The Page is chosen and tested in <Link href="/integrations" style={{ color: 'var(--w-green-text)' }}>Integrations &gt; Meta</Link>.</div>
+        {c.page_name && <LeadForm chosenId={c.lead_form_id} onChosen={load} />}
         {c.last_error && <div className="mt-3 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>Last problem: {c.last_error}</div>}
         <div className="mt-4 flex flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--w-border)' }}>
-          {toggle('intake_enabled', 'Receive leads', 'Save new leads from this Page', !c.page_name && 'First choose the Page in Integrations')}
+          {toggle('intake_enabled', 'Receive leads', 'Save new leads from the chosen form. Other forms of the Page are left alone', !c.page_name ? 'First choose the Page in Integrations' : !c.lead_form_id && 'First choose the form above')}
           {toggle('first_message_enabled', 'Send the first message by itself', 'Within a minute of the form. Off: it waits in the lead for you to press Send', statusOf(MESSAGES.M1.template) !== 'APPROVED' && 'Meta has to approve the welcome template first')}
           {toggle('followups_enabled', 'Send the follow-ups by themselves', 'Reminders after 24 hours and 3 days, kit and first-order messages, 09:00 to 20:00', !approved && 'Meta has to approve the templates first')}
         </div>

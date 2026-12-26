@@ -103,6 +103,13 @@ export async function checkMeta(db: any, userId: string, row: any, b2b: B2bConfi
     const count = forms.data.data?.length ?? 0
     const checks: Check[] = [ok('page', 'Facebook Page and lead forms', `${b2b.page_name ?? 'The Page'}: ${count ? `${count} lead forms can be read` : 'no lead form yet'}.`)]
 
+    const chosen = b2b.lead_form_id ? (forms.data.data ?? []).some((f) => String(f.id) === b2b.lead_form_id) : false
+    const box = (use: string) => b2b.lead_form_boxes.some((b) => b.use === use)
+    checks.push(!b2b.lead_form_id ? todo('form', 'Lead form', 'No form is chosen, so no lead is taken.', 'Choose it in Leads > Setup.')
+      : !chosen ? problem('form', 'Lead form', `"${b2b.lead_form_name}" is no longer on this Page.`, 'Choose the right form in Leads > Setup.')
+      : !box('contact') ? problem('form', 'Lead form', `"${b2b.lead_form_name}": no checkbox is known as the permission for WhatsApp and email, so nobody is messaged.`, 'Look at the checkboxes in Leads > Setup.')
+      : ok('form', 'Lead form', `"${b2b.lead_form_name}". ${box('call') ? 'The permission for calls is read from its own checkbox.' : 'It has no checkbox for calls, so nobody may be called by an AI.'}`))
+
     const mine = news.ok && (news.data.data ?? []).some((s) => (!app.appId || String(s.id) === app.appId) && (s.subscribed_fields ?? []).includes('leadgen'))
     const page = addresses?.ok ? (addresses.data.data ?? []).find((s) => s.object === 'page') : null
     const here = !!site && page?.callback_url === `${site}/api/meta/webhook`

@@ -169,7 +169,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     subject: 'Tu primer pedido con un 60% de descuento',
     template: 'b2b_m7_primer_pedido',
     category: 'MARKETING',
-    body: `En tu primer pedido tienes un 60% de descuento en todo el catálogo, sin mínimo ni máximo. Abre tu cuenta mayorista aquí: ${OFFER.accountUrl}. Después dinos qué productos quieres y te preparamos el pedido.`,
+    body: `En tu primer pedido tienes un 60% de descuento en todo el catálogo. Abre tu cuenta mayorista aquí: ${OFFER.accountUrl}. Después dinos qué productos quieres y te preparamos el pedido.`,
     vars: [],
     samples: [],
   },
@@ -195,7 +195,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     template: 'b2b_m9_cuenta_activa',
     category: 'MARKETING',
     subject: 'Tu cuenta mayorista ya está activa',
-    body: 'Hola {{1}}, la cuenta mayorista de {{2}} ya está activa. En tu primer pedido tienes un 60% de descuento en todo el catálogo, sin mínimo ni máximo. Dinos qué productos quieres y te preparamos el pedido.',
+    body: 'Hola {{1}}, la cuenta mayorista de {{2}} ya está activa. En tu primer pedido tienes un 60% de descuento en todo el catálogo. Dinos qué productos quieres y te preparamos el pedido.',
     vars: ['name', 'business'],
     samples: ['María', 'Peluquería María'],
   },
@@ -243,9 +243,9 @@ export function stageMessages(
   lead: { segment?: Segment | null; tracking_url?: string | null; account_active_at?: string | null; shopify_company_id?: string | null; zone_status?: string | null },
   to: StageKey
 ): Array<{ kind: MessageKind; days: number }> {
-  if (to === 'kit_enviado') return lead.tracking_url ? [{ kind: 'M5', days: 0 }] : []
-  // A distributor gets a call before anything about a kit.
+  // There is no kit for a distributor: a person arranges their area with them.
   if (lead.segment === 'DIS') return []
+  if (to === 'kit_enviado') return lead.tracking_url ? [{ kind: 'M5', days: 0 }] : []
   if (to === 'verificado') return [{ kind: 'M4', days: 0 }]
   if (to === 'primer_pedido') return [{ kind: lead.zone_status === 'taken' ? 'M8B' : 'M8', days: 0 }]
   if (to !== 'kit_recibido') return []

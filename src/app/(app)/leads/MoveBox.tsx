@@ -43,9 +43,10 @@ export function MoveBox({ leadId, to, data: given, onClose, onMoved }: {
   const closing = CLOSED_STAGES.includes(to)
   const link = trackingLink(tracking)
   const needsKit = to === 'kit_enviado'
-  const blocked = needsKit && lead && !lead.verified_at
+  const blocked = !needsKit || !lead ? '' : lead.segment === 'DIS' ? 'Distributors get no kit.' : !lead.verified_at ? 'Verify the business first. A kit never goes out before that.' : ''
 
-  const silentAnyway = lead?.is_test ? 'This is a test lead: nobody is messaged.' : contact?.opt_in_status === 'opted_out' ? 'They said STOP, so nothing is sent.' : ''
+  const silentAnyway = lead?.is_test ? 'This is a test lead: nobody is messaged.' : contact?.opt_in_status === 'opted_out' ? 'They said STOP, so nothing is sent.'
+    : lead?.source === 'meta_form' && !lead.consent ? 'The form gave no permission for WhatsApp and email. Nothing is sent unless they write to you first.' : ''
   const messages = lead && !silentAnyway
     ? stageMessages({ ...lead, tracking_url: needsKit ? link : lead.tracking_url }, to)
         .filter((m) => !data.jobs.some((j: any) => baseKind(j.kind) === m.kind))
@@ -100,7 +101,7 @@ export function MoveBox({ leadId, to, data: given, onClose, onMoved }: {
       {!lead ? <Skeleton h={90} /> : (
         <div className="flex flex-col gap-3 text-[13.5px] leading-relaxed">
           <div><b>{lead.business_name || contact?.name || 'This lead'}</b> is now in {stageDef(lead.stage).name}.</div>
-          {blocked && <Note>Verify the business first. A kit never goes out before that.</Note>}
+          {blocked && <Note>{blocked}</Note>}
           {warnings.map((w) => <Note key={w}>{w}</Note>)}
           {needsKit && !blocked && (
             <Input

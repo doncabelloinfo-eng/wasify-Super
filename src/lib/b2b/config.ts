@@ -1,10 +1,15 @@
 import { decrypt } from '@/lib/crypto'
+import type { ConsentBox } from './form'
 
 export type B2bConfig = {
   user_id: string
   page_id: string | null
   page_name: string | null
   page_access_token: string | null
+  /** The one form leads are taken from, and what its checkboxes mean. */
+  lead_form_id: string | null
+  lead_form_name: string | null
+  lead_form_boxes: ConsentBox[]
   verify_token: string | null
   dataset_id: string | null
   capi_access_token: string | null
@@ -31,7 +36,7 @@ export type B2bConfig = {
 
 /** No row means nothing was ever switched on. */
 const OFF = {
-  page_id: null, page_name: null, page_access_token: null, verify_token: null, dataset_id: null,
+  page_id: null, page_name: null, page_access_token: null, lead_form_id: null, lead_form_name: null, lead_form_boxes: [], verify_token: null, dataset_id: null,
   capi_access_token: null, intake_enabled: false, first_message_enabled: false, followups_enabled: false,
   shopify_sync_enabled: false, capi_enabled: false, alert_phone: null, price_list_id: null,
   last_polled_at: null, retention_mode: 'report' as const, retention_days: 90, storage_level: 0,
