@@ -547,7 +547,7 @@ function WipeModal({ onClose, onDone }: { onClose: () => void; onDone: (summary:
         return
       }
       const total = Object.values(json.removed as Record<string, number>).reduce((a, b) => a + b, 0)
-      onDone(`Done — ${total.toLocaleString()} records removed. Fresh start.`)
+      onDone(`Done — ${total.toLocaleString('en-GB')} records removed. Fresh start.`)
     } catch {
       setError('Network error — nothing may have been removed. Try again.')
     } finally {

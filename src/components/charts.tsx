@@ -153,7 +153,7 @@ export function Funnel({
           <div className="mb-1 flex items-baseline justify-between text-[12.5px]">
             <span className="font-medium">{s.name}</span>
             <span>
-              <b>{new Intl.NumberFormat('es-ES').format(s.n)}</b>
+              <b>{new Intl.NumberFormat('en-GB').format(s.n)}</b>
               {s.rate && (
                 <span className="ml-2 text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
                   {s.rate}

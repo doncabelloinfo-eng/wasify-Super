@@ -176,6 +176,17 @@ describe('messages and stages', () => {
     expect(STAGES.filter((s) => s.lost).map((s) => s.key)).toEqual(['no_cualificado', 'sin_respuesta'])
   })
 
+  it('shows the team English names and keeps the names Meta already knows', () => {
+    expect(STAGES.map((s) => s.name)).toEqual([
+      'New lead', 'Contacted', 'Verified', 'Kit sent', 'Kit received', 'Wholesale account', 'First order', 'Active', 'Not qualified', 'No answer',
+    ])
+    expect(STAGES.map((s) => s.event)).toEqual([
+      'Nuevo lead', 'Contactado', 'Verificado', 'Kit enviado', 'Kit recibido', 'Cuenta mayorista', 'Primer pedido', 'Activo', 'No cualificado', 'Sin respuesta',
+    ])
+    // What a client reads stays Spanish; only the alert to our own phone is English.
+    expect(templateDrafts().filter((t) => t.language !== 'es').map((t) => t.name)).toEqual(['b2b_team_alert'])
+  })
+
   it('sends Meta the exact lead ID, not a rounded number', () => {
     const body = stageEventBody('12345678901234567', 'verificado', new Date('2026-12-26T10:00:00Z'))!
     expect(body).toContain('"lead_id":12345678901234567}')

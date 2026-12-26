@@ -187,7 +187,7 @@ export default function TimelinePage() {
                 {rows.map((r) => (
                   <tr key={r.id} className="border-t align-top" style={{ borderColor: 'var(--w-border)' }}>
                     <td className="whitespace-nowrap py-2.5 pr-3" style={{ color: 'var(--w-muted)' }}>
-                      {new Date(r.at).toLocaleString(undefined, {
+                      {new Date(r.at).toLocaleString('en-GB', {
                         day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
                       })}
                     </td>

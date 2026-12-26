@@ -110,7 +110,7 @@ export default function DashboardPage() {
   const xLabels = data?.volume?.length
     ? [0, 0.25, 0.5, 0.75, 1].map((f) => {
         const i = Math.min(data.volume.length - 1, Math.round(f * (data.volume.length - 1)))
-        return new Date(data.volume[i].day).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })
+        return new Date(data.volume[i].day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
       })
     : []
 
@@ -120,7 +120,7 @@ export default function DashboardPage() {
         title="Dashboard"
         subtitle={
           data
-            ? `${rangeLabel} · ${new Date(data.range.from).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })} – ${new Date(data.range.to).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: 'numeric' })}`
+            ? `${rangeLabel} · ${new Date(data.range.from).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${new Date(data.range.to).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
             : rangeLabel
         }
         actions={

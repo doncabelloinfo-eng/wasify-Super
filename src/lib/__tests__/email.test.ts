@@ -140,9 +140,9 @@ describe('two threads with one person', () => {
 describe('company request', () => {
   it('carries the lead’s own answers and says it is not approved', () => {
     const note = companyNote({ id: '1', form_name: 'KIT', campaign_name: 'ES', segment: 'SAL', postal_code: '28013', link: '@ana' })
-    expect(note).toContain('sin permiso para hacer pedidos')
-    expect(note).toContain('Origen: formulario KIT · ES')
-    expect(note).toContain('Código postal: 28013')
+    expect(note).toContain('No permission to order yet')
+    expect(note).toContain('Source: form KIT · ES')
+    expect(note).toContain('Postal code: 28013')
     expect(note).not.toContain('NIF')
     expect(companyExternalId('abc')).toBe('lead-abc')
   })

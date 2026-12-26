@@ -14,7 +14,7 @@ export async function POST() {
     const rows = drafts.filter((d) => !have.has(d.name)).map((d) => ({
       user_id: userId,
       name: d.name,
-      language: 'es',
+      language: d.language,
       category: d.category,
       status: 'DRAFT',
       header_type: 'none',

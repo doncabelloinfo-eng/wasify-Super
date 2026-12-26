@@ -25,7 +25,7 @@ function submittedAt(v: string | number | undefined): string {
 /* Tags                                                                */
 /* ------------------------------------------------------------------ */
 
-const TAG_COLOR: Record<string, string> = { SAL: '#7C3AED', TIE: '#2563EB', DIS: '#B45309', 'zona-ocupada': '#DC2626' }
+const TAG_COLOR: Record<string, string> = { SAL: '#7C3AED', TIE: '#2563EB', DIS: '#B45309', 'area-taken': '#DC2626' }
 
 export async function addTag(db: any, userId: string, contactId: string, name: string) {
   const { data: tag, error } = await db
@@ -65,8 +65,8 @@ export async function refreshZone(db: any, lead: any) {
     await db.from('b2b_leads').update({ zone_status: zone }).eq('id', lead.id)
     lead.zone_status = zone
   }
-  if (lead.contact_id && zone === 'taken') await addTag(db, lead.user_id, lead.contact_id, 'zona-ocupada')
-  if (lead.contact_id && zone === 'free') await removeTag(db, lead.user_id, lead.contact_id, 'zona-ocupada')
+  if (lead.contact_id && zone === 'taken') await addTag(db, lead.user_id, lead.contact_id, 'area-taken')
+  if (lead.contact_id && zone === 'free') await removeTag(db, lead.user_id, lead.contact_id, 'area-taken')
   return zone
 }
 
@@ -218,11 +218,11 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
 
   if (lead.segment === 'DIS') {
     await db.from('deals')
-      .update({ next_action: `Llamar a ${who}`, next_action_at: new Date().toISOString() })
+      .update({ next_action: `Call ${who}`, next_action_at: new Date().toISOString() })
       .eq('id', lead.deal_id)
     await alertOwner(db, userId, {
       who, reason: 'distributor lead, call them',
-      summary: [lead.sales_points && `Puntos de venta: ${lead.sales_points}`, lead.provinces && `Zona: ${lead.provinces}`, note].filter(Boolean).join('. '),
+      summary: [lead.sales_points && `Points of sale: ${lead.sales_points}`, lead.provinces && `Area: ${lead.provinces}`, note].filter(Boolean).join('. '),
       link, urgent: true,
     })
   } else {
@@ -308,7 +308,7 @@ export async function ensureLeadForContact(
     if (raced) return raced
     throw new Error(`lead: ${error.message}`)
   }
-  await attachDeal(db, data, contact.name || (contact.phone ? `+${contact.phone}` : 'Contacto por email'))
+  await attachDeal(db, data, contact.name || (contact.phone ? `+${contact.phone}` : 'Email contact'))
   return data
 }
 

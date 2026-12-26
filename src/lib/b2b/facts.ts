@@ -11,9 +11,9 @@
 export type Segment = 'SAL' | 'TIE' | 'DIS'
 
 export const SEGMENT_LABEL: Record<Segment, string> = {
-  SAL: 'Salón / barbería',
-  TIE: 'Tienda',
-  DIS: 'Distribuidor',
+  SAL: 'Salon / barbershop',
+  TIE: 'Shop',
+  DIS: 'Distributor',
 }
 
 /** Where a lead that did not fill in the Meta form came from. */
@@ -51,22 +51,23 @@ export type StageKey =
   | 'nuevo' | 'contactado' | 'verificado' | 'kit_enviado' | 'kit_recibido'
   | 'cuenta' | 'primer_pedido' | 'activo' | 'no_cualificado' | 'sin_respuesta'
 
-export type StageDef = { key: StageKey; name: string; prob: number; won?: boolean; lost?: boolean }
+/** `name` is what the team reads. `event` is what Meta gets: once events have been sent, it must not change. */
+export type StageDef = { key: StageKey; name: string; event: string; prob: number; won?: boolean; lost?: boolean }
 
 export const STAGES: StageDef[] = [
-  { key: 'nuevo', name: 'Nuevo lead', prob: 5 },
-  { key: 'contactado', name: 'Contactado', prob: 10 },
-  { key: 'verificado', name: 'Verificado', prob: 30 },
-  { key: 'kit_enviado', name: 'Kit enviado', prob: 40 },
-  { key: 'kit_recibido', name: 'Kit recibido', prob: 50 },
-  { key: 'cuenta', name: 'Cuenta mayorista', prob: 70 },
-  { key: 'primer_pedido', name: 'Primer pedido', prob: 90 },
-  { key: 'activo', name: 'Activo', prob: 100, won: true },
-  { key: 'no_cualificado', name: 'No cualificado', prob: 0, lost: true },
-  { key: 'sin_respuesta', name: 'Sin respuesta', prob: 0, lost: true },
+  { key: 'nuevo', name: 'New lead', event: 'Nuevo lead', prob: 5 },
+  { key: 'contactado', name: 'Contacted', event: 'Contactado', prob: 10 },
+  { key: 'verificado', name: 'Verified', event: 'Verificado', prob: 30 },
+  { key: 'kit_enviado', name: 'Kit sent', event: 'Kit enviado', prob: 40 },
+  { key: 'kit_recibido', name: 'Kit received', event: 'Kit recibido', prob: 50 },
+  { key: 'cuenta', name: 'Wholesale account', event: 'Cuenta mayorista', prob: 70 },
+  { key: 'primer_pedido', name: 'First order', event: 'Primer pedido', prob: 90 },
+  { key: 'activo', name: 'Active', event: 'Activo', prob: 100, won: true },
+  { key: 'no_cualificado', name: 'Not qualified', event: 'No cualificado', prob: 0, lost: true },
+  { key: 'sin_respuesta', name: 'No answer', event: 'Sin respuesta', prob: 0, lost: true },
 ]
 
-export const PIPELINE_NAME = 'B2B España'
+export const PIPELINE_NAME = 'B2B Spain'
 
 export const isStageKey = (v: unknown): v is StageKey => STAGES.some((s) => s.key === v)
 export const stageDef = (key: StageKey) => STAGES.find((s) => s.key === key)!
@@ -230,10 +231,11 @@ export const MESSAGES: Record<string, MessageDef> = {
 
 /** Internal alert to the owner's own phone. Never sent to a lead. */
 export const ALERT_TEMPLATE = {
-  name: 'b2b_aviso_equipo',
+  name: 'b2b_team_alert',
+  language: 'en',
   category: 'UTILITY' as const,
-  body: 'Aviso B2B: {{1}} necesita una persona. Motivo: {{2}}. Resumen: {{3}}. Abre el chat en Wasify para responder.',
-  samples: ['Peluquería María', 'pide una llamada', 'Quiere hablar de precios'],
+  body: 'B2B alert: {{1}} needs a person. Reason: {{2}}. Summary: {{3}}. Open the chat in Wasify to answer.',
+  samples: ['Peluquería María', 'asks for a call', 'Wants to talk about prices'],
 }
 
 /**
@@ -285,9 +287,10 @@ export function renderMessage(body: string, vars: string[]): string {
 export function templateDrafts() {
   const rows = Object.values(MESSAGES)
     .filter((m) => m.template)
-    .map((m) => ({ name: m.template!, category: m.category, body_text: m.body, samples: m.samples }))
+    .map((m) => ({ name: m.template!, language: 'es', category: m.category, body_text: m.body, samples: m.samples }))
   rows.push({
     name: ALERT_TEMPLATE.name,
+    language: ALERT_TEMPLATE.language,
     category: ALERT_TEMPLATE.category,
     body_text: ALERT_TEMPLATE.body,
     samples: ALERT_TEMPLATE.samples,

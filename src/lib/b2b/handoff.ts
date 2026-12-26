@@ -19,12 +19,12 @@ export async function alertOwner(
 
   const { alert_phone: phone } = await getB2bConfig(db, userId)
   if (!phone) return
-  if (!(await resolveApprovedTemplate(userId, ALERT_TEMPLATE.name, 'es'))) return
+  if (!(await resolveApprovedTemplate(userId, ALERT_TEMPLATE.name, ALERT_TEMPLATE.language))) return
   // Template variables may not hold line breaks and may not be empty.
   const one = (v: string, max: number) => v.replace(/\s+/g, ' ').trim().slice(0, max) || '—'
   const sent = await sendTemplate(userId, phone, ALERT_TEMPLATE.name, [
     { type: 'body', parameters: [one(alert.who, 60), one(alert.reason, 80), one(alert.summary, 500)].map((text) => ({ type: 'text' as const, text })) },
-  ], 'es')
+  ], ALERT_TEMPLATE.language)
   if (!sent.ok) console.error('[handoff] WhatsApp alert not sent', sent.error)
 }
 

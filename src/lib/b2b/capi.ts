@@ -13,7 +13,7 @@ const MAX_AGE_MS = 7 * 86_400_000
 export function stageEventBody(metaLeadId: string, stage: StageKey, at: Date): string | null {
   if (!/^\d{5,20}$/.test(metaLeadId)) return null
   const event = {
-    event_name: stageDef(stage).name,
+    event_name: stageDef(stage).event,
     event_time: Math.floor(at.getTime() / 1000),
     action_source: 'system_generated',
     user_data: { lead_id: '__LEAD__' },

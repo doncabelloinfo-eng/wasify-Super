@@ -138,7 +138,7 @@ async function receiveEmail(db: any, userId: string, event: EmailEvent): Promise
   }
 
   // An automatic answer shows in the thread, but nobody has written to us.
-  await bumpEmail(db, conversationId, { text: text || d.subject || '[archivo]', at, inbound: !auto })
+  await bumpEmail(db, conversationId, { text: text || d.subject || '[file]', at, inbound: !auto })
   if (auto) return 'ok'
 
   await logActivity(db, userId, { kind: 'message', title: `${contact.name || from} sent an email`, detail: (d.subject || text).slice(0, 80), contactId: contact.id })
@@ -182,7 +182,7 @@ const KIND = (mime: string) => (/^image\/(jpeg|png|webp|gif)$/.test(mime) ? 'ima
 /** One attachment becomes one message, exactly like a WhatsApp file. */
 async function saveFile(db: any, row: any, emailId: string, file: ReceivedFile, index: number): Promise<string | null> {
   const mime = (file.content_type || 'application/octet-stream').split(';')[0].trim().toLowerCase()
-  const name = (file.filename || 'archivo').slice(0, 120)
+  const name = (file.filename || 'file').slice(0, 120)
   let ref: string | null = null
   let size: number | null = null
   let problem: string | null = null

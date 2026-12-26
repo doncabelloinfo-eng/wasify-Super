@@ -32,7 +32,7 @@ export const TOOLS: Anthropic.Tool[] = [
         sales_points: text('Distribuidores: cuántos puntos de venta atiende'),
         tax_id: text('NIF, solo para abrir la cuenta mayorista'),
         kit_products: { type: 'array', items: { type: 'string' }, description: `Productos elegidos para el kit, máximo ${OFFER.kitItems}` },
-        summary: text('Cómo queda la conversación, en una o dos frases en español'),
+        summary: text('Cómo queda la conversación, en una o dos frases en inglés, para el equipo'),
       },
     },
   },

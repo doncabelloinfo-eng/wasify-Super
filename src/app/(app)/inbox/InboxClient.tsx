@@ -1162,7 +1162,7 @@ function dayLabel(iso: string) {
   const yesterday = new Date(today.getTime() - 86400_000)
   if (d.toDateString() === today.toDateString()) return 'Today'
   if (d.toDateString() === yesterday.toDateString()) return 'Yesterday'
-  return d.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })
 }
 
 function Ticks({ status }: { status: string }) {
@@ -1193,7 +1193,7 @@ function MessageBubble({ message: m, showDivider, voiceReady, onVoice }: {
   const outbound = m.sender_type !== 'customer'
   const mail = m.channel === 'email'
   const source = sourceOf(m)
-  const time = new Date(m.created_at).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
+  const time = new Date(m.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 
   return (
     <>

@@ -566,7 +566,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 export function money(value: number | null | undefined, currency = 'EUR') {
   const n = Number(value ?? 0)
   try {
-    return new Intl.NumberFormat('es-ES', {
+    return new Intl.NumberFormat('en-GB', {
       style: 'currency',
       currency,
       maximumFractionDigits: n % 1 === 0 ? 0 : 2,
@@ -577,7 +577,7 @@ export function money(value: number | null | undefined, currency = 'EUR') {
 }
 
 export function num(value: number | null | undefined) {
-  return new Intl.NumberFormat('es-ES').format(Number(value ?? 0))
+  return new Intl.NumberFormat('en-GB').format(Number(value ?? 0))
 }
 
 export function pct(part: number, total: number, digits = 1) {
@@ -587,12 +587,12 @@ export function pct(part: number, total: number, digits = 1) {
 
 export function shortDate(iso: string | null | undefined) {
   if (!iso) return '—'
-  return new Date(iso).toLocaleDateString('es-ES', { day: '2-digit', month: 'short' })
+  return new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
 }
 
 export function dateTime(iso: string | null | undefined) {
   if (!iso) return '—'
-  return new Date(iso).toLocaleString('es-ES', {
+  return new Date(iso).toLocaleString('en-GB', {
     day: '2-digit',
     month: 'short',
     hour: '2-digit',

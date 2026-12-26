@@ -108,16 +108,16 @@ export type CompanyRequest =
 /** What the lead told us, for whoever approves the company in Shopify. */
 export function companyNote(lead: any): string {
   const lines: Array<[string, unknown]> = [
-    ['Origen', [lead.form_name ? `formulario ${lead.form_name}` : lead.source === 'email' ? 'Email' : 'WhatsApp', lead.campaign_name].filter(Boolean).join(' · ')],
-    ['Tipo', lead.segment ? SEGMENT_LABEL[lead.segment as Segment] : lead.business_type],
-    ['Código postal', lead.postal_code],
-    ['Web, Instagram o Maps', lead.link],
-    ['Provincias', lead.provinces],
-    ['Puntos de venta', lead.sales_points],
+    ['Source', [lead.form_name ? `form ${lead.form_name}` : lead.source === 'email' ? 'Email' : 'WhatsApp', lead.campaign_name].filter(Boolean).join(' · ')],
+    ['Type', lead.segment ? SEGMENT_LABEL[lead.segment as Segment] : lead.business_type],
+    ['Postal code', lead.postal_code],
+    ['Website, Instagram or Maps', lead.link],
+    ['Provinces', lead.provinces],
+    ['Points of sale', lead.sales_points],
     ['NIF', lead.tax_id],
-    ['Dirección', lead.address],
+    ['Address', lead.address],
   ]
-  return ['Solicitud creada por Wasify. Todavía sin permiso para hacer pedidos.',
+  return ['Request created by Wasify. No permission to order yet.',
     ...lines.filter(([, v]) => v && String(v).trim()).map(([k, v]) => `${k}: ${String(v).replace(/\s+/g, ' ').trim()}`),
   ].join('\n').slice(0, 4000)
 }

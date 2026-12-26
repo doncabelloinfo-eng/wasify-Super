@@ -163,7 +163,7 @@ export async function forgetLead(db: any, userId: string, contactId: string, own
   await db.from('ai_replies').delete().eq('contact_id', contactId).eq('user_id', userId)
   await db.from('chatbot_handoffs').delete().eq('contact_id', contactId).eq('user_id', userId)
   const deals = own.map((l) => l.deal_id).filter(Boolean)
-  if (deals.length) await db.from('deals').update({ title: 'Lead borrado' }).in('id', deals).eq('user_id', userId)
+  if (deals.length) await db.from('deals').update({ title: 'Deleted lead' }).in('id', deals).eq('user_id', userId)
   const { error } = await db.from('b2b_leads')
     .update({
       raw_answers: [], business_name: null, link: null, provinces: null, sales_points: null, address: null, tax_id: null,
@@ -186,7 +186,7 @@ async function keepSummary(db: any, client: Lead): Promise<boolean> {
 
 function fallbackSummary(l: Lead): string {
   return [
-    l.business_name, l.segment && SEGMENT_LABEL[l.segment as Segment], l.postal_code, `Etapa: ${stageDef(l.stage).name}`,
+    l.business_name, l.segment && SEGMENT_LABEL[l.segment as Segment], l.postal_code, `Stage: ${stageDef(l.stage).name}`,
     l.kit_products?.length && `Kit: ${l.kit_products.join(', ')}`,
   ].filter(Boolean).join(' · ')
 }
