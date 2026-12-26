@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { phonesMatch, sanitizePhone, isValidPhone } from '@/lib/phone'
+import { APP_NAME } from '@/lib/brand'
 import { sendPush } from '@/lib/push'
 
 /**
@@ -243,5 +244,5 @@ export async function notify(
   } catch {
     /* non-critical */
   }
-  await sendPush(userId, { title: kind === 'error' ? 'Wasify: check this' : 'Wasify', body: text, link: link ?? '/dashboard' })
+  await sendPush(userId, { title: kind === 'error' ? `${APP_NAME}: check this` : APP_NAME, body: text, link: link ?? '/dashboard' })
 }

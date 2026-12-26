@@ -27,7 +27,14 @@ export async function POST(request: Request) {
  */
 export async function DELETE(request: Request) {
   return withAuth(async ({ supabase, userId }) => {
-    const id = new URL(request.url).searchParams.get('id')
+    const query = new URL(request.url).searchParams
+    const email = query.get('email')
+    if (email) {
+      const { error } = await supabase.from('email_suppressions').delete().eq('user_id', userId).eq('email', email.toLowerCase())
+      if (error) badRequest(error.message)
+      return { ok: true }
+    }
+    const id = query.get('id')
     if (!id) badRequest('id is required')
 
     const { data: row } = await supabase

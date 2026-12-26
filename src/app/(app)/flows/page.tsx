@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button, Card, CardTitle, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Table, TableSkeleton, Td, Th, Textarea, ToastProvider, money, num, relTime, useToast,
+  Table, TableSkeleton, Td, Th, Textarea, ToastProvider, money, num, relTime, useAsk, useToast,
 } from '@/components/ui'
 import { IconFlows, IconPlus, IconTrash, IconX } from '@/components/icons'
 import type { Flow, FlowNode, MessageTemplate } from '@/lib/types'
@@ -63,6 +63,7 @@ export default function FlowsPage() {
 
 function FlowsScreen() {
   const toast = useToast()
+  const ask = useAsk()
   const [flows, setFlows] = useState<Flow[] | null>(null)
   const [events, setEvents] = useState<any[]>([])
   const [error, setError] = useState('')
@@ -114,9 +115,10 @@ function FlowsScreen() {
   }
 
   async function remove(f: Flow) {
-    if (!confirm(`Delete "${f.name}"? Active runs are ended.`)) return
-    await fetch(`/api/flows/${f.id}`, { method: 'DELETE' })
-    toast('Flow deleted')
+    if ((await ask({ title: `Delete “${f.name}”?`, body: 'It stops for everybody who is in it now.', yes: 'Delete', danger: true })) === null) return
+    const res = await fetch(`/api/flows/${f.id}`, { method: 'DELETE' }).catch(() => null)
+    if (res?.ok) toast('Flow deleted')
+    else toast('Could not delete it. Try again.', 'red')
     load()
   }
 
@@ -281,7 +283,7 @@ function FlowsScreen() {
             </div>
           ))}
           <div className="mt-3 text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
-            Cart recovery and COD confirmation are built into Wasify rather than editable flows — they need
+            Cart recovery and COD confirmation are built into the app rather than editable flows — they need
             Shopify order state, so they live on the Integrations screen.
           </div>
         </Modal>
@@ -455,11 +457,11 @@ function FlowEditor({ id, onClose, onSaved }: { id: string; onClose: () => void;
           className="mb-3 rounded-[10px] border p-3"
           style={{ background: 'var(--w-ambertint)', borderColor: '#FDE68A' }}
         >
-          <div className="mb-1 text-[12.5px] font-semibold" style={{ color: '#92400E' }}>
+          <div className="mb-1 text-[12.5px] font-semibold" style={{ color: 'var(--w-amber-text)' }}>
             {issues.length} issue{issues.length > 1 ? 's' : ''} to fix before activating
           </div>
           {issues.map((i, k) => (
-            <div key={k} className="text-[12px]" style={{ color: '#92400E' }}>
+            <div key={k} className="text-[12px]" style={{ color: 'var(--w-amber-text)' }}>
               · {i.message} <span style={{ opacity: 0.7 }}>({i.node_key})</span>
             </div>
           ))}

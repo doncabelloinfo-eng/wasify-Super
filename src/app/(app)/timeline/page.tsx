@@ -1,7 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, ErrorState, Input, Page, PageHeader, Select } from '@/components/ui'
+import { Button, Card, ErrorState, Input, Page, PageHeader, Pill, Select, dateTime, type PillTone } from '@/components/ui'
+import { templateTitle } from '@/lib/b2b/facts'
 import { SYSTEM_LABELS } from '@/lib/engines/timeline'
 
 /**
@@ -10,34 +11,10 @@ import { SYSTEM_LABELS } from '@/lib/engines/timeline'
  * broadcast_recipients; 3 days is only the default window.
  */
 
-const SYSTEM_STYLE: Record<string, { bg: string; fg: string }> = {
-  popup: { bg: '#DCFCE7', fg: '#15803D' },
-  recovery: { bg: '#FEF3C7', fg: '#92400E' },
-  cod: { bg: '#DBEAFE', fg: '#1D4ED8' },
-  back_in_stock: { bg: '#EDE9FE', fg: '#6D28D9' },
-  broadcast: { bg: '#FCE7F3', fg: '#BE185D' },
-  flow: { bg: '#E5E7EB', fg: '#374151' },
-}
-
-const STATUS_STYLE: Record<string, { bg: string; fg: string }> = {
-  sent: { bg: '#DBEAFE', fg: '#1D4ED8' },
-  delivered: { bg: '#DCFCE7', fg: '#15803D' },
-  read: { bg: '#CCFBF1', fg: '#0F766E' },
-  replied: { bg: '#CCFBF1', fg: '#0F766E' },
-  failed: { bg: '#FEE2E2', fg: '#B91C1C' },
-  skipped: { bg: '#E5E7EB', fg: '#4B5563' },
-  pending: { bg: '#FEF3C7', fg: '#92400E' },
-}
-
-function Badge({ text, style }: { text: string; style?: { bg: string; fg: string } }) {
-  return (
-    <span
-      className="inline-block rounded-full px-2 py-[2px] text-[11px] font-semibold"
-      style={{ background: style?.bg ?? '#E5E7EB', color: style?.fg ?? '#374151' }}
-    >
-      {text}
-    </span>
-  )
+const SYSTEM_TONE: Record<string, PillTone> = { popup: 'green', recovery: 'amber', cod: 'blue', broadcast: 'blue' }
+const STATUS_TONE: Record<string, PillTone> = { sent: 'blue', delivered: 'green', read: 'green', replied: 'green', failed: 'red', pending: 'amber' }
+const STATUS: Record<string, string> = {
+  sent: 'Sent', delivered: 'Delivered', read: 'Read', replied: 'Answered', failed: 'Not delivered', skipped: 'Not sent', pending: 'Waiting',
 }
 
 function dateInput(daysAgo: number): string {
@@ -91,17 +68,17 @@ export default function TimelinePage() {
 
   const pushBadge = (() => {
     if (!shopifyPush) return null
-    if (shopifyPush.status === 'direct') return <Badge text="Shopify: pushed ✓" style={STATUS_STYLE.delivered} />
-    if (shopifyPush.status === 'done') return <Badge text="Shopify: pushed after retry ✓" style={STATUS_STYLE.delivered} />
-    if (shopifyPush.status === 'pending') return <Badge text="Shopify: queued — retries every 15 min" style={STATUS_STYLE.pending} />
-    return <Badge text="Shopify: push FAILED" style={STATUS_STYLE.failed} />
+    if (shopifyPush.status === 'direct') return <Pill tone="green">Saved in Shopify</Pill>
+    if (shopifyPush.status === 'done') return <Pill tone="green">Saved in Shopify</Pill>
+    if (shopifyPush.status === 'pending') return <Pill tone="amber">Shopify: tries again every 15 minutes</Pill>
+    return <Pill tone="red">Not saved in Shopify</Pill>
   })()
 
   return (
     <Page>
       <PageHeader
         title="Timeline"
-        subtitle="Every automated send — which system, which template, and what happened to it"
+        subtitle="Every automatic message: who got it, and what happened to it"
       />
 
       {error && (
@@ -120,13 +97,12 @@ export default function TimelinePage() {
                 {contact.phone}
               </div>
             </div>
-            <Badge
-              text={contact.opt_in_status === 'opted_in' ? `Opted in (${contact.opt_in_source ?? '—'})` : contact.opt_in_status ?? 'unknown'}
-              style={contact.opt_in_status === 'opted_in' ? STATUS_STYLE.delivered : STATUS_STYLE.skipped}
-            />
+            <Pill tone={contact.opt_in_status === 'opted_in' ? 'green' : contact.opt_in_status === 'opted_out' ? 'red' : 'gray'}>
+              {contact.opt_in_status === 'opted_in' ? 'Agreed to messages' : contact.opt_in_status === 'opted_out' ? 'Said stop' : 'Not asked'}
+            </Pill>
             {pushBadge}
             {shopifyPush?.status === 'failed' && shopifyPush.error && (
-              <span className="text-[12px]" style={{ color: '#B91C1C' }}>{shopifyPush.error}</span>
+              <span className="text-[12px]" style={{ color: 'var(--w-error-text)' }}>{shopifyPush.error}</span>
             )}
             <div className="ml-auto">
               <Button variant="ghost" onClick={() => setContactId('')}>
@@ -139,23 +115,24 @@ export default function TimelinePage() {
 
       {/* Filters */}
       <Card className="mb-4">
-        <div className="grid gap-3" style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr' }}>
+        <div data-r="grid2" className="grid gap-3" style={{ gridTemplateColumns: '2fr 1fr 1fr 1fr 1fr' }}>
           <Input
+            className="max-[900px]:col-span-2"
             label="Search customer"
             placeholder="Number or name…"
             value={q}
             onChange={(e) => { setQ(e.target.value); setContactId('') }}
           />
-          <Select label="System" value={system} onChange={(e) => setSystem(e.target.value)}>
-            <option value="">All systems</option>
+          <Select label="Kind" value={system} onChange={(e) => setSystem(e.target.value)}>
+            <option value="">All</option>
             {Object.entries(SYSTEM_LABELS).map(([key, label]) => (
               <option key={key} value={key}>{label}</option>
             ))}
           </Select>
           <Select label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
-            <option value="">All statuses</option>
+            <option value="">All</option>
             {['sent', 'delivered', 'read', 'replied', 'failed', 'skipped', 'pending'].map((s) => (
-              <option key={s} value={s}>{s}</option>
+              <option key={s} value={s}>{STATUS[s]}</option>
             ))}
           </Select>
           <Input label="From" type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
@@ -178,8 +155,8 @@ export default function TimelinePage() {
                 <tr style={{ color: 'var(--w-muted)' }}>
                   <th className="py-2 pr-3 font-semibold">Time</th>
                   <th className="py-2 pr-3 font-semibold">Customer</th>
-                  <th className="py-2 pr-3 font-semibold">System</th>
-                  <th className="py-2 pr-3 font-semibold">Template</th>
+                  <th className="py-2 pr-3 font-semibold">Kind</th>
+                  <th className="py-2 pr-3 font-semibold">Message</th>
                   <th className="py-2 pr-3 font-semibold">Status</th>
                 </tr>
               </thead>
@@ -187,9 +164,7 @@ export default function TimelinePage() {
                 {rows.map((r) => (
                   <tr key={r.id} className="border-t align-top" style={{ borderColor: 'var(--w-border)' }}>
                     <td className="whitespace-nowrap py-2.5 pr-3" style={{ color: 'var(--w-muted)' }}>
-                      {new Date(r.at).toLocaleString('en-GB', {
-                        day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
-                      })}
+                      {dateTime(r.at)}
                     </td>
                     <td className="py-2.5 pr-3">
                       {r.contact_id ? (
@@ -210,18 +185,17 @@ export default function TimelinePage() {
                       )}
                     </td>
                     <td className="whitespace-nowrap py-2.5 pr-3">
-                      <Badge
-                        text={`${SYSTEM_LABELS[r.system as keyof typeof SYSTEM_LABELS] ?? r.system}${r.detail ? ` · ${r.detail}` : ''}`}
-                        style={SYSTEM_STYLE[r.system]}
-                      />
-                    </td>
-                    <td className="py-2.5 pr-3" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
-                      {r.template ?? '—'}
+                      <Pill tone={SYSTEM_TONE[r.system] ?? 'gray'}>
+                        {SYSTEM_LABELS[r.system as keyof typeof SYSTEM_LABELS] ?? r.system}{r.detail ? ` · ${r.detail}` : ''}
+                      </Pill>
                     </td>
                     <td className="py-2.5 pr-3">
-                      <Badge text={r.status ?? '—'} style={STATUS_STYLE[r.status]} />
+                      {r.template ? templateTitle(r.template) : '—'}
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <Pill tone={STATUS_TONE[r.status] ?? 'gray'}>{STATUS[r.status] ?? r.status ?? '—'}</Pill>
                       {r.error && (
-                        <div className="mt-1 max-w-[320px] text-[11.5px] leading-snug" style={{ color: '#B91C1C' }}>
+                        <div className="mt-1 max-w-[320px] text-[11.5px] leading-snug" style={{ color: 'var(--w-error-text)' }}>
                           {r.error}
                         </div>
                       )}

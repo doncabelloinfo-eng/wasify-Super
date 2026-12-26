@@ -1,10 +1,10 @@
 import { IconWhatsApp } from '@/components/icons'
+import { APP_NAME } from '@/lib/brand'
 
 const HIGHLIGHTS = [
-  ['Shared WhatsApp inbox', 'Every conversation in one place, in real time.'],
-  ['COD order confirmation', 'Cut returns by confirming cash orders before you ship.'],
-  ['Abandoned cart recovery', 'Three timed reminders with single-use discount codes.'],
-  ['Broadcasts & flows', 'Approved templates, segments and button-driven bots.'],
+  ['WhatsApp and email', 'Every chat in one place, also on the phone.'],
+  ['B2B leads', 'From the Meta form to the first order.'],
+  ['An AI that helps', 'It explains what the customer wants and writes the answer in their language.'],
 ]
 
 export function AuthShell({
@@ -26,14 +26,14 @@ export function AuthShell({
         style={{ background: '#0B1F16' }}
       >
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-[10px]" style={{ background: '#16A34A' }}>
+          <div className="flex h-9 w-9 items-center justify-center rounded-[10px]" style={{ background: 'var(--w-btn)' }}>
             <IconWhatsApp size={20} style={{ color: '#fff' }} />
           </div>
           <div
             className="text-[21px] font-extrabold tracking-[-0.02em] text-white"
             style={{ fontFamily: "'Manrope', sans-serif" }}
           >
-            Wasify
+            {APP_NAME}
           </div>
         </div>
 
@@ -42,13 +42,12 @@ export function AuthShell({
             className="mb-3 text-[34px] font-extrabold leading-[1.15] tracking-[-0.03em] text-white"
             style={{ fontFamily: "'Manrope', sans-serif" }}
           >
-            Turn WhatsApp into
+            Don Cabello
             <br />
-            your sales channel.
+            B2B desk
           </h1>
           <p className="mb-8 max-w-sm text-[14px] leading-relaxed" style={{ color: '#9CA3AF' }}>
-            The WhatsApp CRM built for Shopify merchants — inbox, COD confirmation, cart recovery,
-            campaigns and automations.
+            Salons, barbers, shops and distributors in Spain.
           </p>
 
           <div className="flex flex-col gap-3.5">
@@ -70,7 +69,7 @@ export function AuthShell({
         </div>
 
         <div className="text-[11.5px]" style={{ color: '#6B7280' }}>
-          © {new Date().getFullYear()} Wasify
+          © {new Date().getFullYear()} {APP_NAME}
         </div>
       </div>
 
@@ -78,11 +77,11 @@ export function AuthShell({
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="w-full max-w-[380px]">
           <div className="mb-7 flex items-center gap-2.5 lg:hidden">
-            <div className="flex h-8 w-8 items-center justify-center rounded-[9px]" style={{ background: '#16A34A' }}>
+            <div className="flex h-8 w-8 items-center justify-center rounded-[9px]" style={{ background: 'var(--w-btn)' }}>
               <IconWhatsApp size={18} style={{ color: '#fff' }} />
             </div>
             <div className="text-[19px] font-extrabold" style={{ fontFamily: "'Manrope', sans-serif" }}>
-              Wasify
+              {APP_NAME}
             </div>
           </div>
 

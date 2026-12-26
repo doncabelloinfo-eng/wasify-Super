@@ -1,7 +1,5 @@
 import { withAuth, jsonBody, badRequest } from '@/lib/api'
-import { createServiceClient } from '@/lib/supabase/server'
 import { isStageKey } from '@/lib/b2b/facts'
-import { moveLead } from '@/lib/b2b/stages'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -41,7 +39,7 @@ export async function POST(request: Request) {
 
 /** Move a card between stages (drag and drop) or edit its fields. */
 export async function PATCH(request: Request) {
-  return withAuth(async ({ supabase, userId }) => {
+  return withAuth(async ({ supabase }) => {
     const body = await jsonBody<any>(request)
     if (!body.id) badRequest('id is required')
 
@@ -63,16 +61,13 @@ export async function PATCH(request: Request) {
       if (stage?.is_won || stage?.is_lost) patch.closed_at = new Date().toISOString()
       else patch.closed_at = null
 
-      // A lead's card: moving it means everything the stage means — messages,
-      // Meta events, Shopify — so it goes through the one door that does that.
+      // A lead's card: a new stage means messages to a customer, so it only
+      // changes through the lead itself, where somebody sees them first.
       const { data: lead } = isStageKey(stage?.stage_key)
-        ? await supabase.from('b2b_leads').select('*').eq('deal_id', body.id).maybeSingle()
+        ? await supabase.from('b2b_leads').select('stage').eq('deal_id', body.id).maybeSingle()
         : { data: null }
       if (lead) {
-        if (stage!.stage_key === 'kit_enviado' && !(lead.verified_at && lead.tracking_url)) {
-          badRequest('Open the lead first: a kit needs a verified business and a tracking link')
-        }
-        await moveLead(createServiceClient(), userId, lead, stage!.stage_key)
+        if (lead.stage !== stage!.stage_key) badRequest('Open the lead to change its stage')
         for (const k of ['stage_id', 'stage_entered_at', 'closed_at']) delete patch[k]
         if (!Object.keys(patch).length) {
           const { data } = await supabase.from('deals').select('*').eq('id', body.id).single()

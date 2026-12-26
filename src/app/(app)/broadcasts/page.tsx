@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Button, Card, CardTitle, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill,
-  Select, Table, TableSkeleton, Td, Th, ToastProvider, money, num, pct, dateTime, relTime, useToast,
+  Select, Table, TableSkeleton, Td, Th, ToastProvider, money, num, pct, dateTime, relTime, useAsk, useToast,
 } from '@/components/ui'
+import { isTeamTemplate, templateTitle } from '@/lib/b2b/facts'
 import { IconBroadcasts, IconPlus, IconTrash } from '@/components/icons'
 import { formatPhone } from '@/lib/phone'
 import type { Broadcast, MessageTemplate } from '@/lib/types'
@@ -29,6 +30,7 @@ export default function BroadcastsPage() {
 
 function BroadcastsScreen() {
   const toast = useToast()
+  const ask = useAsk()
   const [broadcasts, setBroadcasts] = useState<Broadcast[] | null>(null)
   const [error, setError] = useState('')
   const [wizardOpen, setWizardOpen] = useState(false)
@@ -54,7 +56,7 @@ function BroadcastsScreen() {
 
   async function send(b: Broadcast) {
     const verb = b.status === 'paused' ? 'Resume' : 'Send'
-    if (!confirm(`${verb} "${b.name}" now?`)) return
+    if ((await ask({ title: `${verb} “${b.name}” now?`, body: `WhatsApp messages go out to ${b.total_recipients ? `${num(b.total_recipients)} people` : 'everybody in the audience'}. A message that has been sent cannot be taken back.`, yes: verb, danger: true })) === null) return
     const res = await fetch(`/api/broadcasts/${b.id}/send`, { method: 'POST' })
     const json = await res.json()
     toast(res.ok ? `Sending to ${num(json.queued)} recipients…` : json.error, res.ok ? 'green' : 'red')
@@ -62,7 +64,7 @@ function BroadcastsScreen() {
   }
 
   async function remove(b: Broadcast) {
-    if (!confirm(`Delete "${b.name}"?`)) return
+    if ((await ask({ title: `Delete “${b.name}”?`, body: 'Its results are deleted too.', yes: 'Delete', danger: true })) === null) return
     const res = await fetch(`/api/broadcasts/${b.id}`, { method: 'DELETE' })
     const json = await res.json()
     toast(res.ok ? 'Campaign deleted' : json.error, res.ok ? 'green' : 'red')
@@ -141,7 +143,7 @@ function BroadcastsScreen() {
                     </span>
                   </Td>
                   <Td style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12 }}>
-                    {b.template_name}
+                    {b.template_name ? templateTitle(b.template_name) : '—'}
                   </Td>
                   <Td>
                     <Pill tone={STATUS_TONE[b.status]}>{b.status}</Pill>
@@ -160,7 +162,7 @@ function BroadcastsScreen() {
                     </span>
                   </Td>
                   <Td align="right">{num(b.replied_count)}</Td>
-                  <Td align="right" style={{ color: b.failed_count ? '#EF4444' : undefined }}>
+                  <Td align="right" style={{ color: b.failed_count ? 'var(--w-error-text)' : undefined }}>
                     {num(b.failed_count)}
                   </Td>
                   <Td align="right" className="font-semibold">
@@ -276,7 +278,7 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
       fetch('/api/segments').then((r) => r.json()),
       fetch('/api/contacts/fields').then((r) => r.json()).catch(() => null),
     ]).then(([t, g, s, f]) => {
-      setTemplates((t.templates ?? []).filter((x: MessageTemplate) => x.status === 'APPROVED'))
+      setTemplates((t.templates ?? []).filter((x: MessageTemplate) => x.status === 'APPROVED' && !isTeamTemplate(x.name)))
       setTags(g.tags ?? [])
       setSegments(s.segments ?? [])
       setFieldCounts(f?.fields ?? null)
@@ -415,11 +417,11 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
           <div key={s} className="flex-1">
             <div
               className="h-1 rounded-full"
-              style={{ background: i <= step ? '#16A34A' : 'var(--w-border)' }}
+              style={{ background: i <= step ? 'var(--w-btn)' : 'var(--w-border)' }}
             />
             <div
               className="mt-1.5 text-[11px] font-medium"
-              style={{ color: i <= step ? '#16A34A' : 'var(--w-muted)' }}
+              style={{ color: i <= step ? 'var(--w-green-text)' : 'var(--w-muted)' }}
             >
               {i + 1}. {s}
             </div>
@@ -452,19 +454,17 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
                   }}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[13px] font-semibold" style={{ fontFamily: "'JetBrains Mono', monospace" }}>
-                      {t.name}
-                    </span>
+                    <span className="text-[13px] font-semibold">{templateTitle(t.name)}</span>
                     <span className="flex gap-1.5">
                       <Pill tone="gray">{t.language}</Pill>
-                      <Pill tone="blue">{t.category}</Pill>
+                      <Pill tone="blue">{t.category.charAt(0) + t.category.slice(1).toLowerCase()}</Pill>
                     </span>
                   </div>
                   <div className="mt-1 line-clamp-2 text-[12px]" style={{ color: 'var(--w-muted)' }}>
                     {t.body_text}
                   </div>
                   {blocked && (
-                    <div className="mt-1.5 text-[11.5px] font-medium" style={{ color: '#B45309' }}>
+                    <div className="mt-1.5 text-[11.5px] font-medium" style={{ color: 'var(--w-amber-text)' }}>
                       Not usable in broadcasts: {blocked}
                     </div>
                   )}
@@ -490,7 +490,7 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
                 className="cursor-pointer rounded-lg border px-3 py-1.5 text-[12.5px] font-medium"
                 style={{
                   background: audience.mode === mode ? 'var(--w-greentint)' : 'var(--w-card)',
-                  color: audience.mode === mode ? '#16A34A' : 'var(--w-muted)',
+                  color: audience.mode === mode ? 'var(--w-green-text)' : 'var(--w-muted)',
                   borderColor: audience.mode === mode ? '#BBF7D0' : 'var(--w-border)',
                 }}
               >
@@ -532,7 +532,7 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
                     className="cursor-pointer rounded-full border px-2.5 py-1 text-[12px] font-medium"
                     style={{
                       background: on ? 'var(--w-greentint)' : 'var(--w-card)',
-                      color: on ? '#16A34A' : 'var(--w-muted)',
+                      color: on ? 'var(--w-green-text)' : 'var(--w-muted)',
                       borderColor: on ? '#BBF7D0' : 'var(--w-border)',
                     }}
                   >
@@ -548,14 +548,14 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
               className="mt-4 rounded-[10px] border p-3"
               style={{ background: 'var(--w-greentint)', borderColor: '#BBF7D0' }}
             >
-              <div className="text-[20px] font-bold" style={{ color: '#15803D' }}>
+              <div className="text-[20px] font-bold" style={{ color: 'var(--w-green-text)' }}>
                 {num(estimate.sendable)}
               </div>
-              <div className="text-[12.5px]" style={{ color: '#15803D' }}>
+              <div className="text-[12.5px]" style={{ color: 'var(--w-green-text)' }}>
                 contacts will receive this message
               </div>
               {estimate.suppressed > 0 && (
-                <div className="mt-1 text-[11.5px]" style={{ color: '#92400E' }}>
+                <div className="mt-1 text-[11.5px]" style={{ color: 'var(--w-amber-text)' }}>
                   {num(estimate.suppressed)} skipped — opted out or on the suppression list
                 </div>
               )}
@@ -578,7 +578,7 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
             {unfilled >= 0 && (
               <div
                 className="mb-3 rounded-lg px-3 py-2 text-[12.5px]"
-                style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+                style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
               >
                 {`{{${unfilled + 1}}}`} still needs a value. WhatsApp rejects a message with a blank
                 variable — every recipient would fail with error #132012.
@@ -677,7 +677,7 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
           <div className="mt-3 text-[12.5px] font-medium">Preview</div>
           <div
             className="mt-1.5 rounded-lg p-3 text-[13px] leading-relaxed"
-            style={{ background: 'var(--w-bubble-out)', color: '#111827' }}
+            style={{ background: 'var(--w-bubble-out)', color: 'var(--w-bubble-text)' }}
           >
             {preview}
           </div>
@@ -708,7 +708,7 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
           >
             <div className="mb-1 font-semibold">Summary</div>
             <div style={{ color: 'var(--w-muted)' }}>
-              Template <b style={{ color: 'var(--w-text)' }}>{template?.name}</b> ({template?.language}) to{' '}
+              Template <b style={{ color: 'var(--w-text)' }}>{template && templateTitle(template.name)}</b> ({template?.language}) to{' '}
               <b style={{ color: 'var(--w-text)' }}>{num(estimate?.sendable ?? 0)}</b> contacts
               {estimate?.suppressed ? `, ${num(estimate.suppressed)} skipped for consent` : ''}.
             </div>
@@ -717,7 +717,7 @@ function BroadcastWizard({ onClose, onCreated }: { onClose: () => void; onCreate
       )}
 
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}
@@ -834,9 +834,9 @@ function BroadcastDetail({ id, onClose }: { id: string; onClose: () => void }) {
                 onClick={() => setFilter(s)}
                 className="cursor-pointer rounded-full border px-2.5 py-[3px] text-[11.5px] font-medium"
                 style={{
-                  background: filter === s ? '#16A34A' : 'var(--w-card)',
+                  background: filter === s ? 'var(--w-btn)' : 'var(--w-card)',
                   color: filter === s ? '#fff' : 'var(--w-muted)',
-                  borderColor: filter === s ? '#16A34A' : 'var(--w-border)',
+                  borderColor: filter === s ? 'var(--w-btn)' : 'var(--w-border)',
                 }}
               >
                 {s}
@@ -875,7 +875,7 @@ function BroadcastDetail({ id, onClose }: { id: string; onClose: () => void }) {
                     <Td>
                       <Pill tone={RECIPIENT_TONE[r.status]}>{r.status}</Pill>
                     </Td>
-                    <Td style={{ color: r.error_message ? '#B91C1C' : 'var(--w-muted)', fontSize: 12 }}>
+                    <Td style={{ color: r.error_message ? 'var(--w-error-text)' : 'var(--w-muted)', fontSize: 12 }}>
                       {r.error_message ||
                         (r.read_at
                           ? `Read ${relTime(r.read_at)}`

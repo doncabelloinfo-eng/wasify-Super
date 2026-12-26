@@ -76,7 +76,7 @@ export default function ResetPasswordPage() {
           {error && (
             <div
               className="rounded-lg px-3 py-2 text-[12.5px]"
-              style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}
+              style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
             >
               {error}
             </div>

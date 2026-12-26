@@ -72,7 +72,7 @@ export default function AnalyticsPage() {
                   onClick={() => setDays(d)}
                   className="cursor-pointer border-0 px-3 py-[7px] text-[12.5px] font-medium"
                   style={{
-                    background: days === d ? '#16A34A' : 'var(--w-card)',
+                    background: days === d ? 'var(--w-btn)' : 'var(--w-card)',
                     color: days === d ? '#fff' : 'var(--w-muted)',
                   }}
                 >
@@ -100,9 +100,9 @@ export default function AnalyticsPage() {
             onClick={() => setTab(t)}
             className="cursor-pointer rounded-full border px-3 py-1 text-[12.5px] font-medium"
             style={{
-              background: tab === t ? '#16A34A' : 'var(--w-card)',
+              background: tab === t ? 'var(--w-btn)' : 'var(--w-card)',
               color: tab === t ? '#fff' : 'var(--w-muted)',
-              borderColor: tab === t ? '#16A34A' : 'var(--w-border)',
+              borderColor: tab === t ? 'var(--w-btn)' : 'var(--w-border)',
             }}
           >
             {t}
@@ -153,7 +153,7 @@ export default function AnalyticsPage() {
                 <CardTitle title="Revenue per contact" sub="Messaged vs not messaged" />
                 <div className="flex items-end gap-6 py-4">
                   <div>
-                    <div className="text-[26px] font-bold" style={{ color: '#16A34A' }}>
+                    <div className="text-[26px] font-bold" style={{ color: 'var(--w-green-text)' }}>
                       {money(data.comparison.messagedRpc)}
                     </div>
                     <div className="text-[12px]" style={{ color: 'var(--w-muted)' }}>
@@ -171,7 +171,7 @@ export default function AnalyticsPage() {
                 </div>
                 <div
                   className="rounded-lg px-3 py-2 text-[11.5px] leading-relaxed"
-                  style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+                  style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
                 >
                   This is an <b>observational</b> comparison, not a controlled experiment — you message engaged
                   customers more, so some of the gap is selection, not causation. A true holdout needs a control
@@ -211,7 +211,7 @@ export default function AnalyticsPage() {
                           <Td align="right">{num(f.completed_count)}</Td>
                           <Td align="right">{f.revenue ? money(f.revenue) : '—'}</Td>
                           <Td align="right">{f.cost ? money(f.cost) : '—'}</Td>
-                          <Td align="right" style={{ color: f.roi ? '#16A34A' : 'var(--w-muted)', fontWeight: 600 }}>
+                          <Td align="right" style={{ color: f.roi ? 'var(--w-green-text)' : 'var(--w-muted)', fontWeight: 600 }}>
                             {f.roi ? `${f.roi.toFixed(1)}×` : '—'}
                           </Td>
                         </tr>

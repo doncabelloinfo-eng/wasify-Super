@@ -1,4 +1,5 @@
 import { withAuth, jsonBody, badRequest } from '@/lib/api'
+import { APP_NAME } from '@/lib/brand'
 import { sendWhatsApp } from '@/lib/whatsapp/send'
 import { sanitizePhone, isValidPhone } from '@/lib/phone'
 
@@ -18,7 +19,7 @@ export async function POST(request: Request) {
       ? await sendWhatsApp(userId, digits, { kind: 'template', name: template_name, language: 'es' })
       : await sendWhatsApp(userId, digits, {
           kind: 'text',
-          body: 'Test message from Wasify — your WhatsApp connection works. ✅',
+          body: `Test message from ${APP_NAME}: your WhatsApp connection works. ✅`,
         })
 
     if (!result.ok) {

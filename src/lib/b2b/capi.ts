@@ -1,3 +1,4 @@
+import { APP_NAME } from '@/lib/brand'
 import { graphFetch } from '@/lib/whatsapp/graph'
 import { getB2bConfig, secretOf } from './config'
 import { stageDef, type StageKey } from './facts'
@@ -17,7 +18,7 @@ export function stageEventBody(metaLeadId: string, stage: StageKey, at: Date): s
     event_time: Math.floor(at.getTime() / 1000),
     action_source: 'system_generated',
     user_data: { lead_id: '__LEAD__' },
-    custom_data: { event_source: 'crm', lead_event_source: 'Wasify' },
+    custom_data: { event_source: 'crm', lead_event_source: APP_NAME },
   }
   return JSON.stringify({ data: [event] }).replace('"__LEAD__"', metaLeadId)
 }

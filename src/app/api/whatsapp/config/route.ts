@@ -55,7 +55,7 @@ export async function PATCH(request: Request) {
         .eq('phone_number_id', patch.phone_number_id)
         .maybeSingle()
       if (owner && owner.user_id !== userId) {
-        badRequest('That WhatsApp number is already connected to another Wasify account')
+        badRequest('That WhatsApp number is already connected to another account')
       }
     }
 

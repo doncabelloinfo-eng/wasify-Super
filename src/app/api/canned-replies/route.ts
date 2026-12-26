@@ -12,21 +12,30 @@ export async function GET() {
 
 export async function POST(request: Request) {
   return withAuth(async ({ supabase, userId }) => {
-    const body = await jsonBody<{ shortcut: string; body: string; language?: string }>(request)
+    const body = await jsonBody<{ id?: string; shortcut: string; body: string; language?: string }>(request)
     const shortcut = (body.shortcut ?? '').trim().replace(/^\//, '')
     const text = (body.body ?? '').trim()
     if (!shortcut || !text) badRequest('Shortcut and message text are both required')
 
-    const { data, error } = await supabase
-      .from('canned_replies')
-      .upsert(
-        { user_id: userId, shortcut, body: text, language: body.language || 'es' },
-        { onConflict: 'user_id,shortcut' }
-      )
-      .select('*')
-      .single()
+    const row = { shortcut, body: text, language: body.language || 'es' }
+    const { data, error } = await (body.id
+      ? supabase.from('canned_replies').update(row).eq('id', body.id)
+      : supabase.from('canned_replies').insert({ user_id: userId, ...row })
+    ).select('*').single()
 
+    // Saving over another reply without a word would lose its text.
+    if (error?.code === '23505') badRequest(`There is already a quick reply called /${shortcut}`)
     if (error) badRequest(error.message)
     return { cannedReply: data }
+  })
+}
+
+export async function DELETE(request: Request) {
+  return withAuth(async ({ supabase }) => {
+    const id = new URL(request.url).searchParams.get('id')
+    if (!id) badRequest('id is required')
+    const { error } = await supabase.from('canned_replies').delete().eq('id', id)
+    if (error) badRequest(error.message)
+    return { ok: true }
   })
 }

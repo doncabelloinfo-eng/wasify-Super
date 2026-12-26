@@ -2006,7 +2006,7 @@ describe('broadcast shape safety', () => {
     // And the thread shows the image the customer received, not just text.
     const chat = readFileSync(join(process.cwd(), 'src/app/api/conversations/[id]/messages/route.ts'), 'utf8')
     expect(chat).toContain('media_url: header?.displayUrl')
-    const inbox = readFileSync(join(process.cwd(), 'src/app/(app)/inbox/InboxClient.tsx'), 'utf8')
+    const inbox = readFileSync(join(process.cwd(), 'src/app/(app)/inbox/MessageBubble.tsx'), 'utf8')
     expect(inbox).toContain("m.content_type === 'template') && m.media_url")
   })
 

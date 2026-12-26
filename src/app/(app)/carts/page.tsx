@@ -124,7 +124,7 @@ function CartsScreen() {
         ) : carts.length === 0 ? (
           <EmptyState
             title="No abandoned carts"
-            body="A cart appears here within seconds of a customer reaching checkout and leaving. Connect Shopify and make sure the checkouts/create webhook is registered."
+            body="A cart appears here within seconds of a customer reaching checkout and leaving. It needs the Shopify connection."
           />
         ) : (
           <div data-r="scroll">
@@ -176,7 +176,7 @@ function CartsScreen() {
                           </span>
                         )}
                         {c.recovery?.lastError && (
-                          <span className="mt-0.5 block text-[11px]" style={{ color: '#B91C1C' }}>
+                          <span className="mt-0.5 block text-[11px]" style={{ color: 'var(--w-error-text)' }}>
                             {c.recovery.lastError}
                           </span>
                         )}

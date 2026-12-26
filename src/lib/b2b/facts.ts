@@ -72,6 +72,11 @@ export const PIPELINE_NAME = 'B2B Spain'
 export const isStageKey = (v: unknown): v is StageKey => STAGES.some((s) => s.key === v)
 export const stageDef = (key: StageKey) => STAGES.find((s) => s.key === key)!
 export const stageIndex = (key: StageKey) => STAGES.findIndex((s) => s.key === key)
+/** Blue is the start, green a real business, gray closed. Amber is kept for "needs you". */
+export const STAGE_TONE: Record<StageKey, 'blue' | 'green' | 'gray'> = {
+  nuevo: 'blue', contactado: 'blue', verificado: 'green', kit_enviado: 'green', kit_recibido: 'green',
+  cuenta: 'green', primer_pedido: 'green', activo: 'green', no_cualificado: 'gray', sin_respuesta: 'gray',
+}
 /** Leads leave the active list here; a reply re-opens only `sin_respuesta`. */
 export const CLOSED_STAGES: StageKey[] = ['no_cualificado', 'sin_respuesta']
 
@@ -229,12 +234,42 @@ export const MESSAGES: Record<string, MessageDef> = {
   },
 }
 
+/**
+ * The messages a new stage brings with it, and after how many days. The
+ * question on the screen and the sending both read this list, so what a
+ * person is shown is what goes out.
+ */
+export function stageMessages(
+  lead: { segment?: Segment | null; tracking_url?: string | null; account_active_at?: string | null; shopify_company_id?: string | null; zone_status?: string | null },
+  to: StageKey
+): Array<{ kind: MessageKind; days: number }> {
+  if (to === 'kit_enviado') return lead.tracking_url ? [{ kind: 'M5', days: 0 }] : []
+  // A distributor gets a call before anything about a kit.
+  if (lead.segment === 'DIS') return []
+  if (to === 'verificado') return [{ kind: 'M4', days: 0 }]
+  if (to === 'primer_pedido') return [{ kind: lead.zone_status === 'taken' ? 'M8B' : 'M8', days: 0 }]
+  if (to !== 'kit_recibido') return []
+  // M7 asks them to request an account; one that has already asked waits for us.
+  const offer: MessageKind | null = lead.account_active_at ? 'M9' : lead.shopify_company_id ? null : 'M7'
+  return [{ kind: 'M6', days: 3 }, ...(offer ? [{ kind: offer, days: 7 }] : [])]
+}
+
+/** What was typed or pasted as the tracking of a parcel, as a link. Null when it is neither a link nor a number. */
+export function trackingLink(input: unknown): string | null {
+  const v = String(input ?? '').trim()
+  if (/^https:\/\/\S+\.\S+$/.test(v)) return v
+  if (/^http:\/\/\S+\.\S+$/.test(v)) return v.replace(/^http:/, 'https:')
+  if (/^[A-Z]{2}[A-Z0-9]{11,25}$/i.test(v)) return `https://www.correos.es/es/es/herramientas/localizador/envios/detalle?tracking-number=${v.toUpperCase()}`
+  if (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(v)) return `https://${v}`
+  return null
+}
+
 /** Internal alert to the owner's own phone. Never sent to a lead. */
 export const ALERT_TEMPLATE = {
   name: 'b2b_team_alert',
   language: 'en',
   category: 'UTILITY' as const,
-  body: 'B2B alert: {{1}} needs a person. Reason: {{2}}. Summary: {{3}}. Open the chat in Wasify to answer.',
+  body: 'B2B alert: {{1}} needs a person. Reason: {{2}}. Summary: {{3}}. Open the chat in the app to answer.',
   samples: ['Peluquería María', 'asks for a call', 'Wants to talk about prices'],
 }
 
@@ -251,6 +286,37 @@ const KIND_TITLE: Record<string, string> = {
 }
 /** "E:M1" → "M1 Welcome", for the team's screens. */
 export const kindTitle = (kind: string) => [baseKind(kind), KIND_TITLE[baseKind(kind)]].filter(Boolean).join(' ')
+/** "E:M1" → "Welcome", where the number would mean nothing. */
+export const kindLabel = (kind: string) => KIND_TITLE[baseKind(kind)] ?? 'Message'
+
+/** Templates that write to the team's own phone: never something to send to a contact. */
+export const isTeamTemplate = (name: string) => name === ALERT_TEMPLATE.name || name === 'b2b_aviso_equipo'
+
+const templateKey = (name: string) => Object.keys(MESSAGES).find((k) => MESSAGES[k].template === name) ?? null
+const TITLE_EXTRA: Record<string, string> = { M6_SAL: 'Opinion, salon', M6_TIE: 'Opinion, shop', M9_DIS: 'Account active, distributor' }
+
+/** "b2b_m4_verificado" → "Verified"; any other name just loses its underscores. */
+export function templateTitle(name: string): string {
+  const key = templateKey(name)
+  if (key) return TITLE_EXTRA[key] ?? kindLabel(key)
+  if (isTeamTemplate(name)) return 'Alert to the team'
+  const words = name.replace(/_+/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+const VAR_LABEL: Record<keyof LeadVars, string> = { name: 'First name', business: 'Business name', tracking: 'Tracking link' }
+
+/** What {{1}}, {{2}}… stand for in one of our own templates, filled in for this contact. */
+export function templateFields(
+  name: string,
+  lead: { business_name?: string | null; tracking_url?: string | null } | null,
+  contactName: string | null | undefined
+): Array<{ label: string; value: string }> | null {
+  const key = templateKey(name)
+  if (!key) return null
+  const values = messageVars(MESSAGES[key], lead ?? {}, contactName)
+  return MESSAGES[key].vars.map((v, i) => ({ label: VAR_LABEL[v], value: values[i] }))
+}
 
 /** M6 and M9 are worded per segment; every other kind is its own definition. */
 export function messageFor(kind: string, segment: Segment | null): MessageDef | null {

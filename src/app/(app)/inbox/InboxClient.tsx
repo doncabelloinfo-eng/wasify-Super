@@ -5,83 +5,33 @@ import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { appendMessage, sessionWindow } from '@/lib/window'
-import { mediaSrc } from '@/lib/whatsapp/media-ref'
-import { avatarColors, contactAddress, contactLabel, formatPhone, initialsOf } from '@/lib/phone'
-import { kindTitle } from '@/lib/b2b/facts'
-import { replySubject } from '@/lib/email/text'
-import { Button, Modal, Pill, money, relTime, useToast } from '@/components/ui'
-import {
-  IconChevronLeft, IconPaperclip, IconPlus, IconSearch, IconSend, IconSmile, IconSpark, IconTemplates,
-} from '@/components/icons'
+import { avatarColors, contactAddress, contactLabel, initialsOf } from '@/lib/phone'
+import { previewText } from '@/lib/preview'
+import { unsentTexts } from '@/lib/unsent'
+import { stageDef } from '@/lib/b2b/facts'
+import { Button, Pill, relTime, useToast } from '@/components/ui'
+import { IconChevronLeft, IconPlus, IconSearch } from '@/components/icons'
 import type { Agent, MessageTemplate } from '@/lib/types'
-import type { Written } from '@/lib/ai/assist'
-import type { VoiceNote } from '@/lib/ai/voice'
-import { AiBar } from './AiBar'
 import { ChatSummary } from './ChatSummary'
-import { MicButton } from './MicButton'
-import { VoiceText } from './VoiceText'
+import { Composer } from './Composer'
+import { ContactPanel } from './ContactPanel'
+import { MessageBubble, needsDivider } from './MessageBubble'
+import { NewChatModal } from './NewChat'
+import { TemplatePickerModal } from './TemplatePicker'
+import type { Channel, Conv, Msg, QuickReply } from './types'
 
-const FILTERS = ['All', 'Unassigned', 'Mine', 'Open', 'Pending', 'Closed'] as const
-type Filter = (typeof FILTERS)[number]
+const FILTERS = ['Needs you', 'Unread', 'All'] as const
+const MORE = ['Open', 'Pending', 'Closed'] as const
+/** Only means something when more than one person answers. */
+const TEAM = ['Unassigned', 'Mine'] as const
+type Filter = (typeof FILTERS)[number] | (typeof MORE)[number] | (typeof TEAM)[number]
 
-export type Channel = 'whatsapp' | 'email'
 const CHANNELS: Array<[Channel, string]> = [['whatsapp', 'WhatsApp'], ['email', 'Email']]
 
-type Conv = {
-  id: string
-  contact_id: string
-  status: string
-  assigned_to: string | null
-  labels: string[]
-  last_message_text: string | null
-  last_message_at: string | null
-  last_inbound_at: string | null
-  unread_count: number
-  email_last_text: string | null
-  email_last_at: string | null
-  email_unread: number
-  contacts: {
-    id: string
-    name: string | null
-    phone: string
-    email: string | null
-    rfm_segment: string | null
-    locale: string | null
-    opt_in_status: string | null
-  } | null
-}
-
-type Msg = {
-  id: string
-  conversation_id: string
-  sender_type: string
-  sender_name: string | null
-  content_type: string
-  content: string | null
-  media_url: string | null
-  media_mime: string | null
-  media_filename: string | null
-  message_id: string | null
-  template_name: string | null
-  channel?: Channel | null
-  automation?: string | null
-  email_subject?: string | null
-  email_meta?: { from?: string; to?: string; full?: string; auto?: boolean } | null
-  status: string
-  error_message: string | null
-  is_internal_note: boolean
-  voice?: VoiceNote | null
-  created_at: string
-}
-
-/** Text that goes out as it is; with `said` when Claude wrote it from that. */
-type Ready = { said?: string; meaning?: string; check?: string[] }
-const AI_WRITING = 'wasify-ai-writing'
+const NEEDS = { person: 'Waiting for you', draft: 'Draft ready', verify: 'To verify' } as const
 
 /** Notes are about the person, so they show in both of their threads. */
 const inThread = (m: Msg, channel: Channel) => m.is_internal_note || (m.channel ?? 'whatsapp') === channel
-
-type CannedReply = { id: string; shortcut: string; body: string }
 
 export function InboxClient({
   agents,
@@ -94,7 +44,7 @@ export function InboxClient({
 }: {
   agents: Agent[]
   selfAgentId: string | null
-  cannedReplies: CannedReply[]
+  cannedReplies: QuickReply[]
   templates: MessageTemplate[]
   emailReady: boolean
   /** Claude has a key: summaries and AI writing work. */
@@ -118,17 +68,12 @@ export function InboxClient({
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
 
-  const [draft, setDraft] = useState('')
-  /** Null until it is typed in: an answer keeps the subject it answers. */
-  const [subject, setSubject] = useState<string | null>(null)
-  const [mode, setMode] = useState<'reply' | 'note'>('reply')
-  const [sending, setSending] = useState(false)
-  const [aiWriting, setAiWriting] = useState(aiReady)
-  const [writing, setWriting] = useState(false)
-  /** Set once the draft is what the contact should read. */
-  const [ready, setReady] = useState<Ready | null>(null)
+  /** Text waiting in chats that are not on screen. */
+  const [unsent, setUnsent] = useState<Record<string, string>>({})
 
+  /** One thing at a time on a phone; without the side panel on a small PC screen. */
   const [compact, setCompact] = useState(false)
+  const [narrow, setNarrow] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
   const [newChatOpen, setNewChatOpen] = useState(false)
 
@@ -143,17 +88,23 @@ export function InboxClient({
   const started = useRef(false)
   /** Steps taken inside the inbox, so the arrow on screen can go back the same way. */
   const steps = useRef(0)
-  /** One id per email text, so sending the same one again cannot send it twice. */
-  const requestRef = useRef({ text: '', id: '' })
 
   /* ------------------------------ layout ------------------------------ */
 
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 1300px)')
-    const apply = () => setCompact(mq.matches)
+    const phone = window.matchMedia('(max-width: 900px)')
+    const small = window.matchMedia('(max-width: 1300px)')
+    const apply = () => {
+      setCompact(phone.matches)
+      setNarrow(small.matches)
+    }
     apply()
-    mq.addEventListener('change', apply)
-    return () => mq.removeEventListener('change', apply)
+    phone.addEventListener('change', apply)
+    small.addEventListener('change', apply)
+    return () => {
+      phone.removeEventListener('change', apply)
+      small.removeEventListener('change', apply)
+    }
   }, [])
 
   /* ---------------------------- data loads ---------------------------- */
@@ -161,7 +112,9 @@ export function InboxClient({
   const loadConversations = useCallback(async () => {
     const shown = channelRef.current
     const keep = activeIdRef.current
-    const res = await fetch(`/api/conversations?limit=200&channel=${shown}${keep ? `&with=${keep}` : ''}`, { cache: 'no-store' })
+    const res = await fetch(`/api/conversations?limit=200&channel=${shown}${keep ? `&with=${keep}` : ''}`, { cache: 'no-store' }).catch(() => null)
+    // No connection: what is on screen stays, and it loads again by itself.
+    if (!res) return
     const json = await res.json()
     if (shown !== channelRef.current) return
     if (!res.ok) {
@@ -217,10 +170,7 @@ export function InboxClient({
     activeIdRef.current = activeId
     channelRef.current = channel
     setMessages([])
-    setDraft('')
-    setSubject(null)
-    setReady(null)
-    setMode('reply')
+    setUnsent(unsentTexts(channel))
     if (switched) {
       setConvs(null)
       setSelected(new Set())
@@ -233,10 +183,6 @@ export function InboxClient({
       return fetch(`/api/conversations/${activeId}/read?channel=${channel}`, { method: 'POST' }).then(loadConversations)
     }).catch(() => {})
   }, [activeId, channel, loadThread, loadConversations])
-
-  useEffect(() => {
-    if (aiReady) setAiWriting(localStorage.getItem(AI_WRITING) !== '0')
-  }, [aiReady])
 
   /* ------------------------------ realtime ---------------------------- */
 
@@ -313,7 +259,9 @@ export function InboxClient({
     const needle = search.trim().toLowerCase()
     const digits = search.replace(/\D/g, '')
 
-    return convs.filter((c) => {
+    const matching = convs.filter((c) => {
+      if (filter === 'Needs you' && !c.needs) return false
+      if (filter === 'Unread' && !(channel === 'email' ? c.email_unread : c.unread_count)) return false
       if (filter === 'Unassigned' && c.assigned_to) return false
       if (filter === 'Mine' && c.assigned_to !== selfAgentId) return false
       if (filter === 'Open' && c.status !== 'open') return false
@@ -323,151 +271,23 @@ export function InboxClient({
       if (!needle) return true
       return (
         c.contacts?.name?.toLowerCase().includes(needle) ||
+        c.lead?.business_name?.toLowerCase().includes(needle) ||
         c.contacts?.email?.toLowerCase().includes(needle) ||
         (digits.length >= 3 && c.contacts?.phone?.includes(digits)) ||
         (channel === 'email' ? c.email_last_text : c.last_message_text)?.toLowerCase().includes(needle)
       )
     })
+    // Whoever waits for the team stands first; within that, newest first.
+    return needle ? matching : matching.sort((a, b) => Number(!!b.needs) - Number(!!a.needs))
   }, [convs, filter, search, selfAgentId, channel])
+  const needing = convs?.filter((c) => c.needs).length ?? 0
 
   const active = convs?.find((c) => c.id === activeId) ?? null
-  const win = sessionWindow(active?.last_inbound_at)
+  const activeColors = avatarColors(active?.contacts?.phone || active?.id || '')
   const byEmail = channel === 'email'
-  const lastSubject = [...messages].reverse().find((m) => m.email_subject)?.email_subject
-  const subjectText = subject ?? replySubject(lastSubject)
-  /** Why nothing can be sent from here, or null. */
-  const blocked = byEmail
-    ? !emailReady ? 'Email is not connected yet' : !active?.contacts?.email ? 'No email address is saved for this contact' : null
-    : !active?.contacts?.phone ? 'No phone number is saved for this contact'
-    : !win.open ? 'Window expired — send a template to re-open' : null
-  /** The draft is still the team's own words; the first press lets Claude write it. */
-  const toWrite = aiWriting && mode === 'reply' && !ready && !draft.startsWith('/')
   const newestIn = [...messages].reverse().find((m) => m.sender_type === 'customer')?.id ?? null
 
   /* ------------------------------ actions ----------------------------- */
-
-  /** Turns what was typed or said into the message. Sends nothing. */
-  async function write(said: string) {
-    const id = activeId
-    const on = channel
-    if (!id || !said.trim() || writing) return
-    const here = () => activeIdRef.current === id && channelRef.current === on
-    setWriting(true)
-    try {
-      const res = await fetch(`/api/conversations/${id}/compose`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: said, channel: on, needs_subject: byEmail && !subjectText.trim() }),
-      })
-      const json: Written & { error?: string } = await res.json()
-      if (!here()) return
-      if (!res.ok) throw new Error(json.error)
-      setDraft(json.text)
-      if (json.subject) setSubject(json.subject)
-      setReady({ said, meaning: json.meaning, check: json.check })
-    } catch (e: any) {
-      if (here()) toast(e.message || 'AI writing did not work', 'red')
-    } finally {
-      setWriting(false)
-    }
-  }
-
-  function heard(text: string) {
-    const whole = [ready ? '' : draft.trim(), text].filter(Boolean).join(' ')
-    setReady(null)
-    setDraft(whole)
-    if (aiWriting && mode === 'reply') write(whole)
-  }
-
-  function changeDraft(text: string) {
-    setDraft(text)
-    // An emptied box starts over.
-    if (!text.trim()) setReady(null)
-  }
-
-  async function send() {
-    const text = draft.trim()
-    if (!text || !activeId || sending || writing) return
-    if (toWrite) return write(text)
-    if (mode === 'reply' && byEmail && !subjectText.trim()) {
-      toast('Write a subject first', 'red')
-      return
-    }
-
-    setSending(true)
-    const kind = mode === 'note' ? 'note' : byEmail ? 'email' : 'text'
-    const wholeText = `${activeId} ${subjectText} ${text}`
-    if (requestRef.current.text !== wholeText) requestRef.current = { text: wholeText, id: crypto.randomUUID() }
-    const optimisticId = `tmp-${Date.now()}`
-
-    if (kind === 'text') {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: optimisticId,
-          conversation_id: activeId,
-          sender_type: 'agent',
-          sender_name: null,
-          content_type: 'text',
-          content: text,
-          media_url: null,
-          media_mime: null,
-          media_filename: null,
-          message_id: null,
-          template_name: null,
-          status: 'sending',
-          error_message: null,
-          is_internal_note: false,
-          created_at: new Date().toISOString(),
-        },
-      ])
-    }
-    setDraft('')
-    setReady(null)
-
-    try {
-      const res = await fetch(`/api/conversations/${activeId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, body: text, ...(kind === 'email' ? { subject: subjectText, request_id: requestRef.current.id } : {}) }),
-      })
-      const json = await res.json()
-
-      if (!res.ok) {
-        // An email can be long; never make somebody write it again.
-        if (kind === 'email') {
-          setDraft(text)
-          setReady({})
-        }
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === optimisticId ? { ...m, status: 'failed', error_message: json.error } : m
-          )
-        )
-        toast(json.error ?? 'Could not send', 'red')
-        if (json.code === 'window_expired') setTemplateOpen(true)
-        return
-      }
-
-      setMessages((prev) => appendMessage(prev, json.message, optimisticId))
-      if (kind === 'email') {
-        setSubject(null)
-        toast('Email sent')
-      }
-      loadConversations()
-    } catch (e: any) {
-      if (kind === 'email') {
-        setDraft(text)
-        setReady({})
-      }
-      setMessages((prev) =>
-        prev.map((m) => (m.id === optimisticId ? { ...m, status: 'failed', error_message: e.message } : m))
-      )
-      toast('Network error while sending', 'red')
-    } finally {
-      setSending(false)
-    }
-  }
 
   async function sendTemplate(name: string, language: string, variables: string[], headerImage?: string) {
     if (!activeId) return
@@ -512,24 +332,26 @@ export function InboxClient({
 
   async function setStatus(status: string) {
     if (!activeId) return
-    await fetch(`/api/conversations/${activeId}/status`, {
+    const res = await fetch(`/api/conversations/${activeId}/status`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status }),
-    })
-    toast(status === 'closed' ? 'Conversation closed' : `Marked ${status}`)
+    }).catch(() => null)
+    if (!res?.ok) toast('Could not change it. Try again.', 'red')
+    else toast(status === 'closed' ? 'Conversation closed' : `Marked ${status}`)
     loadConversations()
   }
 
   async function assign(agentId: string | null) {
     if (!activeId) return
-    await fetch(`/api/conversations/${activeId}/assign`, {
+    const res = await fetch(`/api/conversations/${activeId}/assign`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ agent_id: agentId }),
-    })
+    }).catch(() => null)
     const agent = agents.find((a) => a.id === agentId)
-    toast(agent ? `Assigned to ${agent.name}` : 'Unassigned')
+    if (!res?.ok) toast('Could not assign it. Try again.', 'red')
+    else toast(agent ? `Assigned to ${agent.name}` : 'Unassigned')
     loadConversations()
   }
 
@@ -546,18 +368,12 @@ export function InboxClient({
     loadConversations()
   }
 
-  /* --------------------------- canned replies -------------------------- */
-
-  const cannedOpen = draft.startsWith('/') && mode === 'reply'
-  const cannedMatches = cannedReplies.filter((c) =>
-    c.shortcut.toLowerCase().startsWith(draft.slice(1).toLowerCase())
-  )
-
   /* ------------------------------- render ------------------------------ */
 
   const showList = !compact || pane === 'list'
-  const showThread = !compact || pane === 'thread'
-  const showInfo = !compact || pane === 'info'
+  // On a small PC screen the customer takes the place of the chat; the list stays.
+  const showInfo = narrow ? pane === 'info' : true
+  const showThread = compact ? pane === 'thread' : !(narrow && pane === 'info' && active)
 
   return (
     <div className="flex h-full min-w-0 flex-1 overflow-hidden">
@@ -609,7 +425,7 @@ export function InboxClient({
                 >
                   {label}
                   {unread[key] > 0 && (
-                    <span className="rounded-full px-[6px] py-px text-[10.5px] font-bold text-white" style={{ background: '#16A34A' }}>
+                    <span className="rounded-full px-[6px] py-px text-[10.5px] font-bold text-white" style={{ background: 'var(--w-btn)' }}>
                       {unread[key] > 99 ? '99+' : unread[key]}
                     </span>
                   )}
@@ -620,11 +436,13 @@ export function InboxClient({
 
           <div className="px-3.5 pb-2">
             <div
-              className="flex items-center gap-2 rounded-lg border px-3 py-[7px]"
+              className="w-field flex items-center gap-2 rounded-lg border px-3 py-[7px]"
               style={{ background: 'var(--w-canvas)', borderColor: 'var(--w-border)' }}
             >
-              <IconSearch size={14} style={{ color: '#6B7280' }} />
+              <IconSearch size={14} style={{ color: 'var(--w-muted)' }} />
               <input
+                type="search"
+                aria-label="Search conversations"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search conversations"
@@ -633,21 +451,34 @@ export function InboxClient({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5 px-3.5 pb-2.5">
+          <div className="flex gap-1.5 px-3.5 pb-2.5">
             {FILTERS.map((f) => (
               <button
                 key={f}
+                aria-pressed={filter === f}
                 onClick={() => setFilter(f)}
-                className="cursor-pointer rounded-full border px-2.5 py-[3px] text-[11.5px] font-medium"
+                className="cursor-pointer whitespace-nowrap rounded-full border px-2.5 py-[3px] text-[12px] font-medium"
                 style={{
-                  background: filter === f ? '#16A34A' : 'var(--w-card)',
+                  background: filter === f ? 'var(--w-btn)' : 'var(--w-card)',
                   color: filter === f ? '#fff' : 'var(--w-muted)',
-                  borderColor: filter === f ? '#16A34A' : 'var(--w-border)',
+                  borderColor: filter === f ? 'var(--w-btn)' : 'var(--w-border)',
                 }}
               >
-                {f}
+                {f}{f === 'Needs you' && needing > 0 ? ` (${needing})` : ''}
               </button>
             ))}
+            <select
+              aria-label="More filters"
+              value={(FILTERS as readonly string[]).includes(filter) ? '' : filter}
+              onChange={(e) => setFilter((e.target.value || 'All') as Filter)}
+              className="ml-auto min-w-0 cursor-pointer rounded-full border px-2 py-[3px] text-[12px] font-medium"
+              style={(FILTERS as readonly string[]).includes(filter)
+                ? { background: 'var(--w-card)', color: 'var(--w-muted)', borderColor: 'var(--w-border)' }
+                : { background: 'var(--w-btn)', color: '#fff', borderColor: 'var(--w-btn)' }}
+            >
+              <option value="">More</option>
+              {[...(agents.length > 1 ? TEAM : []), ...MORE].map((f) => <option key={f}>{f}</option>)}
+            </select>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto">
@@ -661,7 +492,9 @@ export function InboxClient({
 
             {filtered?.length === 0 && (
               <div className="px-5 py-10 text-center text-[13px]" style={{ color: 'var(--w-muted)' }}>
-                {search || filter !== 'All'
+                {filter === 'Needs you' && !search
+                  ? 'Nobody is waiting for you.'
+                  : search || filter !== 'All'
                   ? 'No conversations match this filter.'
                   : byEmail
                     ? 'No emails yet. Emails you send or receive appear here, including the ones a flow sends.'
@@ -674,11 +507,23 @@ export function InboxClient({
               const colors = avatarColors(c.contacts?.phone || c.id)
               const w = sessionWindow(c.last_inbound_at)
               const waiting = byEmail ? c.email_unread : c.unread_count
+              const typed = isActive ? '' : unsent[c.id]
+              // Two people can share a first name: the business tells them apart, else the number.
+              const who = c.lead?.business_name || (c.contacts?.name && !byEmail && c.contacts.phone ? `… ${c.contacts.phone.slice(-3)}` : null)
 
               return (
                 <div
                   key={c.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-current={isActive || undefined}
                   onClick={() => openConversation(c.id)}
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault()
+                      openConversation(c.id)
+                    }
+                  }}
                   className="flex cursor-pointer gap-2.5 px-3.5 py-[11px]"
                   style={{
                     borderBottom: '1px solid var(--w-border)',
@@ -688,6 +533,8 @@ export function InboxClient({
                 >
                   <input
                     type="checkbox"
+                    data-r="hide"
+                    aria-label={`Select ${contactLabel(c.contacts)}`}
                     checked={selected.has(c.id)}
                     onClick={(e) => e.stopPropagation()}
                     onChange={(e) => {
@@ -715,33 +562,31 @@ export function InboxClient({
                     </span>
                     <span className="mt-0.5 flex items-center justify-between gap-2">
                       <span className="truncate text-[12px]" style={{ color: 'var(--w-muted)' }}>
-                        {(byEmail ? c.email_last_text : c.last_message_text) || 'No messages yet'}
+                        {typed ? <><b style={{ color: 'var(--w-error-text)' }}>Not sent:</b> {typed}</> : previewText(byEmail ? c.email_last_text : c.last_message_text) || 'No messages yet'}
                       </span>
                       {waiting > 0 && (
                         <span
                           className="shrink-0 rounded-full px-[6px] py-px text-[10.5px] font-bold text-white"
-                          style={{ background: '#22C55E' }}
+                          style={{ background: 'var(--w-btn)' }}
+                          aria-label={`${waiting} unread`}
                         >
                           {waiting}
                         </span>
                       )}
                     </span>
-                    <span className="mt-1 flex flex-wrap items-center gap-1">
-                      {byEmail ? (
-                        c.contacts?.name && <span className="truncate text-[10.5px]" style={{ color: 'var(--w-muted)' }}>{c.contacts.email}</span>
-                      ) : (
-                        <span
-                          className="text-[10.5px] font-semibold"
-                          style={{ color: w.open ? '#16A34A' : 'var(--w-muted)' }}
-                        >
-                          ⏱ {w.label}
+                    <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
+                      {c.needs && <Pill tone="amber">{NEEDS[c.needs]}</Pill>}
+                      {(who || c.lead) && (
+                        <span className="min-w-0 max-w-full truncate">
+                          {[who, c.lead && stageDef(c.lead.stage)?.name].filter(Boolean).join(' · ')}
                         </span>
                       )}
+                      {!byEmail && w.open && <span title="Time left to answer without a template" style={{ color: 'var(--w-green-text)' }}>⏱ {w.label}</span>}
                       {(c.labels ?? []).slice(0, 2).map((l) => (
                         <span
                           key={l}
                           className="rounded px-1.5 py-px text-[10px] font-semibold"
-                          style={{ background: 'var(--w-infotint)', color: '#2563EB' }}
+                          style={{ background: 'var(--w-infotint)', color: 'var(--w-info-text)' }}
                         >
                           {l}
                         </span>
@@ -774,53 +619,60 @@ export function InboxClient({
           ) : (
             <>
               <div
-                className={`flex min-h-[54px] items-center gap-2.5 px-4 py-2 ${compact ? 'flex-wrap' : ''}`}
+                className={`flex min-h-[54px] items-center gap-2.5 px-4 py-2 ${compact ? 'pl-2' : ''}`}
                 style={{ background: 'var(--w-card)', borderBottom: '1px solid var(--w-border)' }}
               >
                 {compact && (
                   <button
                     onClick={back}
                     aria-label="Back to the list"
-                    className="cursor-pointer border-0 bg-transparent p-1"
+                    className="w-icon-btn flex cursor-pointer items-center justify-center border-0 bg-transparent p-1"
                     style={{ color: 'var(--w-muted)' }}
                   >
-                    <IconChevronLeft size={20} />
+                    <IconChevronLeft size={22} />
                   </button>
                 )}
                 <span
+                  data-r="hide"
                   className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-full text-[12px] font-bold"
-                  style={{ background: '#F0FDF4', color: '#16A34A' }}
+                  style={{ background: activeColors.bg, color: activeColors.fg }}
                 >
                   {initialsOf(active.contacts?.name || active.contacts?.email, active.contacts?.phone)}
                 </span>
-                {/* On a phone the name takes the first line and the controls the second. */}
-                <div className={compact ? 'min-w-[70%] flex-1' : 'min-w-0 flex-1'}>
-                  <div className="truncate text-[14px] font-bold">
-                    {contactLabel(active.contacts)}
-                  </div>
-                  <div
-                    className="truncate text-[11.5px]"
-                    style={{ fontFamily: "'JetBrains Mono', monospace", color: 'var(--w-muted)' }}
-                  >
-                    {byEmail ? active.contacts?.email : contactAddress(active.contacts)}
-                  </div>
-                </div>
+                <button
+                  onClick={() => narrow && go(active.id, channel, { step: true, info: true })}
+                  tabIndex={narrow ? 0 : -1}
+                  title={narrow ? 'Show the customer' : undefined}
+                  className="min-w-0 flex-1 border-0 bg-transparent p-0 text-left"
+                  style={{ color: 'var(--w-text)', cursor: narrow ? 'pointer' : 'default' }}
+                >
+                  <span className="block truncate text-[14.5px] font-bold">{contactLabel(active.contacts)}</span>
+                  <span className="block truncate text-[12px]" style={{ color: 'var(--w-muted)' }}>
+                    {[active.lead?.business_name, active.lead && stageDef(active.lead.stage)?.name, compact && active.lead ? null : byEmail ? active.contacts?.email : contactAddress(active.contacts)].filter(Boolean).join(' · ')}
+                  </span>
+                </button>
 
+                {active.lead && (
+                  <Link href={`/leads?id=${active.lead.id}`} data-r="hide" className="whitespace-nowrap text-[12.5px] font-semibold no-underline" style={{ color: 'var(--w-green-text)' }}>
+                    Open lead ›
+                  </Link>
+                )}
                 {(byEmail ? active.contacts?.phone : active.contacts?.email) && (
                   <button
                     onClick={() => go(active.id, byEmail ? 'whatsapp' : 'email')}
-                    className="cursor-pointer whitespace-nowrap border-0 bg-transparent text-[12px] font-semibold"
-                    style={{ color: '#16A34A' }}
+                    className="cursor-pointer whitespace-nowrap border-0 bg-transparent text-[12.5px] font-semibold"
+                    style={{ color: 'var(--w-green-text)' }}
                   >
                     {byEmail ? 'WhatsApp' : 'Email'} ›
                   </button>
                 )}
 
-                <select
+                {agents.length > 1 && <select
+                  aria-label="Who answers this chat"
                   value={active.assigned_to ?? ''}
                   onChange={(e) => assign(e.target.value || null)}
                   data-r="roomy"
-                  className={`cursor-pointer rounded-lg border px-2 py-1 text-[12px] ${compact ? 'min-w-0 flex-1' : ''}`}
+                  className="min-w-0 max-w-[110px] cursor-pointer rounded-lg border px-2 py-1 text-[12px]"
                   style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
                 >
                   <option value="">Unassigned</option>
@@ -829,13 +681,14 @@ export function InboxClient({
                       {a.name}
                     </option>
                   ))}
-                </select>
+                </select>}
 
                 <select
+                  aria-label="Status of the chat"
                   value={active.status}
                   onChange={(e) => setStatus(e.target.value)}
                   data-r="roomy"
-                  className={`cursor-pointer rounded-lg border px-2 py-1 text-[12px] ${compact ? 'min-w-0 flex-1' : ''}`}
+                  className="cursor-pointer rounded-lg border px-2 py-1 text-[12px]"
                   style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
                 >
                   <option value="open">Open</option>
@@ -843,11 +696,11 @@ export function InboxClient({
                   <option value="closed">Closed</option>
                 </select>
 
-                {compact && (
+                {narrow && !compact && (
                   <button
                     onClick={() => go(active.id, channel, { step: true, info: true })}
                     className="cursor-pointer whitespace-nowrap border-0 bg-transparent text-[12px] font-semibold"
-                    style={{ color: '#16A34A' }}
+                    style={{ color: 'var(--w-green-text)' }}
                   >
                     Customer ›
                   </button>
@@ -881,236 +734,25 @@ export function InboxClient({
                   ))}
                 </div>
 
-                {!byEmail && !win.open && messages.length > 0 && (
-                  <div className="mt-4 flex justify-center">
-                    <div
-                      className="max-w-md rounded-[10px] border px-3.5 py-2.5 text-center text-[12.5px]"
-                      style={{ background: 'var(--w-ambertint)', borderColor: '#FDE68A', color: '#92400E' }}
-                    >
-                      ⚠️ Session closed — 24h window expired. A template message is required to re-open the
-                      conversation.
-                      <div className="mt-2">
-                        <Button size="sm" onClick={() => setTemplateOpen(true)}>
-                          Pick template
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
 
-              {/* composer */}
-              <div className="relative px-3.5 pb-3.5 pt-2" style={{ background: 'var(--w-card)' }}>
-                {cannedOpen && cannedMatches.length > 0 && (
-                  <div
-                    className="absolute bottom-full left-3.5 right-3.5 mb-2 rounded-[10px] border p-1.5"
-                    style={{
-                      background: 'var(--w-card)',
-                      borderColor: 'var(--w-border)',
-                      boxShadow: '0 -4px 16px rgba(16,24,40,.08)',
-                    }}
-                  >
-                    <div
-                      className="px-2 pb-1 pt-1 text-[11px] font-bold uppercase tracking-[.05em]"
-                      style={{ color: 'var(--w-muted)' }}
-                    >
-                      Canned replies
-                    </div>
-                    {cannedMatches.slice(0, 5).map((c) => (
-                      <button
-                        key={c.id}
-                        onClick={() => {
-                          setDraft(c.body)
-                          setReady({})
-                        }}
-                        className="block w-full cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1.5 text-left"
-                      >
-                        <span
-                          className="text-[12px] font-bold"
-                          style={{ fontFamily: "'JetBrains Mono', monospace", color: '#16A34A' }}
-                        >
-                          /{c.shortcut}
-                        </span>
-                        <span className="ml-2 text-[12px]" style={{ color: 'var(--w-muted)' }}>
-                          {c.body.slice(0, 60)}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <AiBar
-                  conversationId={active.id}
-                  channel={channel}
-                  refreshKey={messages.length}
-                  onUse={(text) => {
-                    setMode('reply')
-                    setDraft(text)
-                    setReady({})
-                  }}
-                  onSent={() => {
-                    loadThread(active.id)
-                    loadConversations()
-                  }}
-                  onToast={toast}
-                />
-
-                <div className="mb-2 flex items-center gap-1.5">
-                  <button
-                    onClick={() => setMode('reply')}
-                    className="cursor-pointer rounded-full border-0 px-2.5 py-[3px] text-[11.5px] font-semibold"
-                    style={{
-                      background: mode === 'reply' ? '#16A34A' : 'var(--w-canvas)',
-                      color: mode === 'reply' ? '#fff' : 'var(--w-muted)',
-                    }}
-                  >
-                    Reply
-                  </button>
-                  <button
-                    onClick={() => setMode('note')}
-                    className="cursor-pointer rounded-full border-0 px-2.5 py-[3px] text-[11.5px] font-semibold"
-                    style={{
-                      background: mode === 'note' ? '#EAB308' : 'var(--w-canvas)',
-                      color: mode === 'note' ? '#fff' : 'var(--w-muted)',
-                    }}
-                  >
-                    Internal note
-                  </button>
-                  {aiReady && mode === 'reply' && (
-                    <button
-                      role="switch"
-                      aria-checked={aiWriting}
-                      title="Write or speak in any language. AI writes it in the customer's language, and you see it before it goes."
-                      onClick={() => {
-                        localStorage.setItem(AI_WRITING, aiWriting ? '0' : '1')
-                        setAiWriting(!aiWriting)
-                      }}
-                      className="flex cursor-pointer items-center gap-1 rounded-full border-0 px-2.5 py-[3px] text-[11.5px] font-semibold"
-                      style={{ background: aiWriting ? 'var(--w-infotint)' : 'var(--w-canvas)', color: aiWriting ? '#2563EB' : 'var(--w-muted)' }}
-                    >
-                      <IconSpark size={13} /> AI writing {aiWriting ? 'on' : 'off'}
-                    </button>
-                  )}
-                  <span data-r="hide" className="ml-auto text-[11px]" style={{ color: 'var(--w-muted)' }}>
-                    Type / for canned replies
-                  </span>
-                </div>
-
-                {ready?.said && (
-                  <div className="mb-2 max-h-40 overflow-y-auto rounded-[10px] border px-3 py-2 text-[12.5px] leading-relaxed" style={{ background: 'var(--w-infotint)', borderColor: 'var(--w-border)' }}>
-                    <div className="flex items-center gap-2">
-                      <b className="flex-1" style={{ color: '#2563EB' }}>What this message says</b>
-                      <button
-                        onClick={() => {
-                          setDraft(ready.said!)
-                          setReady(null)
-                        }}
-                        className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold"
-                        style={{ color: '#2563EB' }}
-                      >
-                        Undo
-                      </button>
-                    </div>
-                    {ready.meaning}
-                    {!!ready.check?.length && (
-                      <div className="mt-1 font-semibold" style={{ color: '#B45309' }}>
-                        Check before sending: you did not say {ready.check.join(', ')}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {byEmail && mode === 'reply' && !blocked && (
-                  <input
-                    aria-label="Subject"
-                    placeholder="Subject"
-                    value={subjectText}
-                    onChange={(e) => setSubject(e.target.value)}
-                    className="mb-2 w-full rounded-xl border px-3 py-2 text-[13px] font-semibold outline-none"
-                    style={{ background: 'var(--w-canvas)', borderColor: 'var(--w-border)' }}
-                  />
-                )}
-                {byEmail && !emailReady && (
-                  <div className="mb-2 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
-                    Email is not connected yet. <Link href="/leads?tab=setup" style={{ color: '#16A34A' }}>Set it up in B2B leads › Setup</Link>
-                  </div>
-                )}
-
-                <div
-                  className={`flex items-end gap-2 rounded-xl border px-2.5 py-2 ${byEmail && mode === 'reply' ? 'flex-wrap' : ''}`}
-                  style={{
-                    background: mode === 'note' ? '#FEF9C3' : 'var(--w-canvas)',
-                    borderColor: mode === 'note' ? '#FDE047' : 'var(--w-border)',
-                  }}
-                >
-                  {!byEmail && (
-                    <button
-                      title="Templates"
-                      onClick={() => setTemplateOpen(true)}
-                      className="cursor-pointer border-0 bg-transparent p-1"
-                      style={{ color: 'var(--w-muted)' }}
-                    >
-                      <IconTemplates size={18} />
-                    </button>
-                  )}
-                  <button
-                    title="Emoji"
-                    data-r="hide"
-                    onClick={() => setDraft((d) => `${d}🙂`)}
-                    className="cursor-pointer border-0 bg-transparent p-1"
-                    style={{ color: 'var(--w-muted)' }}
-                  >
-                    <IconSmile size={18} />
-                  </button>
-                  <button
-                    title="Attach"
-                    data-r="hide"
-                    disabled
-                    className="border-0 bg-transparent p-1 opacity-40"
-                    style={{ color: 'var(--w-muted)', cursor: 'not-allowed' }}
-                  >
-                    <IconPaperclip size={18} />
-                  </button>
-                  {voiceReady && !(mode === 'reply' && blocked) && (
-                    <MicButton key={`${active.id} ${channel}`} onText={heard} onError={(t) => toast(t, 'red')} />
-                  )}
-
-                  <textarea
-                    value={draft}
-                    readOnly={writing}
-                    onChange={(e) => changeDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      // An email has paragraphs, so there Enter is a new line.
-                      const go = byEmail && mode === 'reply' ? e.ctrlKey || e.metaKey : !e.shiftKey
-                      if (e.key === 'Enter' && go) {
-                        e.preventDefault()
-                        send()
-                      }
-                    }}
-                    rows={byEmail && mode === 'reply' ? 5 : 1}
-                    disabled={mode === 'reply' && !!blocked}
-                    placeholder={
-                      mode === 'note'
-                        ? 'Write an internal note — use @ to mention an agent'
-                        : blocked ?? (aiWriting ? 'Write or say it in any language…' : byEmail ? 'Write your email… Ctrl + Enter sends it' : 'Type a message…')
-                    }
-                    className={`field-sizing-content max-h-56 min-h-[24px] min-w-0 resize-none border-0 bg-transparent text-[13.5px] outline-none disabled:cursor-not-allowed ${byEmail && mode === 'reply' ? 'order-first w-full px-1' : 'flex-1'}`}
-                  />
-
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    onClick={send}
-                    loading={sending || writing}
-                    disabled={!draft.trim() || (mode === 'reply' && !!blocked)}
-                    aria-label={toWrite ? 'Write it with AI' : 'Send'}
-                    title={toWrite ? 'AI writes it in the customer\'s language. Nothing is sent yet.' : 'Send'}
-                    style={{ borderRadius: 999, padding: '7px 10px', marginLeft: 'auto', ...(toWrite ? { background: '#2563EB', borderColor: '#2563EB' } : {}) }}
-                  >
-                    {toWrite ? <IconSpark size={15} /> : <IconSend size={15} />}
-                  </Button>
-                </div>
-              </div>
+              <Composer
+                key={`${active.id} ${channel}`}
+                conv={active}
+                channel={channel}
+                messages={messages}
+                setMessages={(change) => activeIdRef.current === active.id && channelRef.current === channel && setMessages(change)}
+                emailReady={emailReady}
+                aiReady={aiReady}
+                voiceReady={voiceReady}
+                quickReplies={cannedReplies}
+                onTemplates={() => setTemplateOpen(true)}
+                onChanged={() => {
+                  if (activeIdRef.current === active.id) loadThread(active.id)
+                  loadConversations()
+                }}
+                onUnsent={() => setUnsent(unsentTexts(channelRef.current))}
+              />
             </>
           )}
         </div>
@@ -1120,7 +762,7 @@ export function InboxClient({
       {showInfo && active && (
         <ContactPanel
           conversation={active}
-          compact={compact}
+          wide={compact || narrow}
           onBack={back}
           onToast={toast}
         />
@@ -1129,6 +771,7 @@ export function InboxClient({
       <TemplatePickerModal
         open={templateOpen}
         onClose={() => setTemplateOpen(false)}
+        conversation={active}
         templates={templates}
         onSend={sendTemplate}
       />
@@ -1144,681 +787,5 @@ export function InboxClient({
         }}
       />
     </div>
-  )
-}
-
-/* ==================================================================== */
-/* Message bubble                                                        */
-/* ==================================================================== */
-
-function needsDivider(prev: Msg | undefined, current: Msg) {
-  if (!prev) return true
-  return new Date(prev.created_at).toDateString() !== new Date(current.created_at).toDateString()
-}
-
-function dayLabel(iso: string) {
-  const d = new Date(iso)
-  const today = new Date()
-  const yesterday = new Date(today.getTime() - 86400_000)
-  if (d.toDateString() === today.toDateString()) return 'Today'
-  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday'
-  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })
-}
-
-function Ticks({ status }: { status: string }) {
-  if (status === 'failed') return <span style={{ color: '#EF4444' }}>✕</span>
-  if (status === 'sending') return <span style={{ opacity: 0.5 }}>🕐</span>
-  if (status === 'sent') return <span style={{ color: '#9CA3AF' }}>✓</span>
-  if (status === 'delivered') return <span style={{ color: '#9CA3AF' }}>✓✓</span>
-  if (status === 'read') return <span style={{ color: '#2563EB' }}>✓✓</span>
-  return null
-}
-
-const MAIL_STATUS: Record<string, string> = { sending: 'Sending…', sent: 'Sent', delivered: 'Delivered', read: 'Opened', failed: 'Not delivered' }
-
-/** Who wrote it, when it was not a person from the team. */
-function sourceOf(m: Msg): string | null {
-  if (m.sender_type === 'customer') return m.email_meta?.auto ? 'Automatic reply' : null
-  if (m.automation === 'ai') return 'AI agent'
-  if (m.automation) return `Flow · ${kindTitle(m.automation)}`
-  return m.sender_type === 'bot' ? 'Automatic' : null
-}
-
-function MessageBubble({ message: m, showDivider, voiceReady, onVoice }: {
-  message: Msg
-  showDivider: boolean
-  voiceReady: boolean
-  onVoice: (voice: VoiceNote) => void
-}) {
-  const outbound = m.sender_type !== 'customer'
-  const mail = m.channel === 'email'
-  const source = sourceOf(m)
-  const time = new Date(m.created_at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-
-  return (
-    <>
-      {showDivider && (
-        <div className="my-2 flex justify-center">
-          <span
-            className="rounded-full px-2.5 py-[3px] text-[11px] font-semibold"
-            style={{ background: 'rgba(0,0,0,.08)', color: 'var(--w-muted)' }}
-          >
-            {dayLabel(m.created_at)}
-          </span>
-        </div>
-      )}
-
-      {m.is_internal_note ? (
-        <div className="flex justify-center">
-          <div
-            className="max-w-[75%] rounded-[10px] border px-3 py-2 text-[12.5px]"
-            style={{ background: '#FEF9C3', borderColor: '#FDE047', color: '#854D0E' }}
-          >
-            <div className="mb-0.5 text-[11px] font-bold">
-              📝 Internal note · {m.sender_name || 'You'}:
-            </div>
-            {m.content}
-          </div>
-        </div>
-      ) : (
-        <div className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
-          <div
-            className={outbound ? 'wbubout' : 'wbubin'}
-            style={{
-              maxWidth: mail ? '86%' : '72%',
-              background: outbound ? 'var(--w-bubble-out)' : 'var(--w-bubble-in)',
-              color: '#111827',
-              borderRadius: 10,
-              padding: '7px 10px 5px',
-              boxShadow: '0 1px 1px rgba(0,0,0,.08)',
-            }}
-          >
-            {(m.content_type === 'image' || m.content_type === 'template') && m.media_url && (
-              // Templates with an image header carry their image here — the
-              // thread must show what the customer actually received.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={mediaSrc(m) ?? undefined}
-                alt={m.media_filename || 'image'}
-                className="mb-1 max-h-64 rounded-md"
-                style={{ maxWidth: '100%' }}
-              />
-            )}
-
-            {m.content_type === 'audio' && mediaSrc(m) && (
-              <audio controls preload="none" src={mediaSrc(m)!} className="mb-1 h-10 w-[min(280px,62vw)]" />
-            )}
-            {m.content_type === 'audio' && m.media_url && !outbound && (
-              <VoiceText messageId={m.id} voice={m.voice} canRead={voiceReady} onRead={onVoice} />
-            )}
-
-            {(m.content_type === 'document' || m.content_type === 'video' || (m.content_type === 'audio' && !m.media_url)) && (
-              <div
-                className="mb-1 flex items-center gap-2 rounded-md px-2 py-1.5"
-                style={{ background: 'rgba(0,0,0,.05)' }}
-              >
-                <IconPaperclip size={15} />
-                <span className="min-w-0">
-                  <span className="block truncate text-[12.5px] font-semibold">
-                    {m.media_filename || m.content_type}
-                  </span>
-                  <span className="block text-[11px] opacity-70">{m.media_mime || ''}</span>
-                </span>
-                {mediaSrc(m) && (
-                  <a
-                    href={mediaSrc(m)!}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="ml-auto text-[12px] font-semibold underline"
-                  >
-                    Open
-                  </a>
-                )}
-              </div>
-            )}
-
-            {(source || m.template_name) && (
-              <div className="mb-1 text-[11px] font-semibold" style={{ opacity: 0.6 }}>
-                {[source, m.template_name && `Template ${m.template_name}`].filter(Boolean).join(' · ')}
-              </div>
-            )}
-
-            {mail && m.email_subject && m.content_type === 'text' && (
-              <div className="mb-1 break-words text-[13.5px] font-bold leading-snug">{m.email_subject}</div>
-            )}
-
-            <div className={`whitespace-pre-wrap break-words text-[13.5px] ${mail ? 'leading-relaxed' : 'leading-snug'}`}>{m.content}</div>
-
-            {m.email_meta?.full && (
-              <details className="mt-1.5 text-[12px]">
-                <summary className="cursor-pointer" style={{ opacity: 0.65 }}>Show the whole email</summary>
-                <div className="mt-1 whitespace-pre-wrap break-words">{m.email_meta.full}</div>
-              </details>
-            )}
-
-            <div className="mt-0.5 flex items-center justify-end gap-1 text-[10.5px]" style={{ opacity: 0.6 }}>
-              {time}
-              {outbound && (mail ? <span>· {MAIL_STATUS[m.status] ?? m.status}</span> : <Ticks status={m.status} />)}
-            </div>
-
-            {(m.status === 'failed' || !outbound || mail) && m.error_message && (
-              <div className="mt-1 text-[11px]" style={{ color: '#B91C1C' }}>
-                {m.error_message}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </>
-  )
-}
-
-/* ==================================================================== */
-/* Right rail — customer 360                                             */
-/* ==================================================================== */
-
-function ContactPanel({
-  conversation,
-  compact,
-  onBack,
-  onToast,
-}: {
-  conversation: Conv
-  compact: boolean
-  onBack: () => void
-  onToast: (t: string, tone?: any) => void
-}) {
-  const [detail, setDetail] = useState<any>(null)
-
-  useEffect(() => {
-    setDetail(null)
-    fetch(`/api/contacts/${conversation.contact_id}`, { cache: 'no-store' })
-      .then((r) => r.json())
-      .then(setDetail)
-      .catch(() => {})
-  }, [conversation.contact_id])
-
-  const c = detail?.contact
-  const section = 'mb-1.5 mt-4 text-[10.5px] font-bold uppercase tracking-[.06em]'
-
-  return (
-    <div
-      className="overflow-y-auto"
-      style={{
-        width: compact ? '100%' : 300,
-        minWidth: compact ? 0 : 300,
-        background: 'var(--w-card)',
-        borderLeft: '1px solid var(--w-border)',
-      }}
-    >
-      {compact && (
-        <button
-          onClick={onBack}
-          className="flex min-h-11 w-full cursor-pointer items-center gap-2 border-0 bg-transparent px-4 text-[13px]"
-          style={{ borderBottom: '1px solid var(--w-border)', color: 'var(--w-text)' }}
-        >
-          <IconChevronLeft size={17} /> Back to chat
-        </button>
-      )}
-
-      <div className="px-4 py-5 text-center">
-        <span
-          className="mx-auto mb-2.5 flex h-14 w-14 items-center justify-center rounded-full text-[18px] font-bold"
-          style={{ background: '#F0FDF4', color: '#16A34A' }}
-        >
-          {initialsOf(conversation.contacts?.name || conversation.contacts?.email, conversation.contacts?.phone)}
-        </span>
-        <div className="break-words text-[15px] font-bold">{contactLabel(conversation.contacts)}</div>
-        {conversation.contacts?.phone && (
-          <div className="text-[12px]" style={{ fontFamily: "'JetBrains Mono', monospace", color: 'var(--w-muted)' }}>
-            {formatPhone(conversation.contacts.phone)}
-          </div>
-        )}
-        {conversation.contacts?.email && (
-          <div className="truncate text-[12px]" style={{ color: 'var(--w-muted)' }}>
-            {conversation.contacts.email}
-          </div>
-        )}
-
-        <div className="mt-2.5 flex flex-wrap justify-center gap-1.5">
-          {(detail?.tags ?? []).map((t: any) => (
-            <span
-              key={t.id}
-              className="rounded-full px-2 py-[2px] text-[11px] font-semibold"
-              style={{ background: 'var(--w-greentint)', color: '#16A34A' }}
-            >
-              {t.name}
-            </span>
-          ))}
-          {c?.opt_in_status === 'opted_in' && (
-            <span
-              className="rounded-full px-2 py-[2px] text-[11px] font-semibold"
-              style={{ background: 'var(--w-greentint)', color: '#16A34A' }}
-            >
-              opted-in
-            </span>
-          )}
-          {c?.opt_in_status === 'opted_out' && (
-            <span
-              className="rounded-full px-2 py-[2px] text-[11px] font-semibold"
-              style={{ background: 'var(--w-errortint)', color: '#DC2626' }}
-            >
-              opted-out
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div className="px-4 pb-6">
-        <div className="flex items-center justify-between">
-          <div className={section} style={{ color: 'var(--w-muted)', margin: 0 }}>
-            Shopify
-          </div>
-          {c?.rfm_segment && <Pill tone="blue">{c.rfm_segment.toUpperCase()}</Pill>}
-        </div>
-
-        <div className="mt-2 grid grid-cols-2 gap-1.5">
-          {[
-            ['Total spent', money(c?.lifetime_spent ?? 0)],
-            ['Orders', String(c?.orders_count ?? 0)],
-            ['AOV', money(c?.avg_order_value ?? 0)],
-            ['Last order', c?.last_order_at ? relTime(c.last_order_at) : '—'],
-            ['Country', c?.country || '—'],
-            ['Accepts mktg', c?.accepts_marketing ? 'Yes ✓' : 'No'],
-          ].map(([label, value]) => (
-            <div
-              key={label}
-              className="rounded-lg border px-2.5 py-2"
-              style={{ background: 'var(--w-card2)', borderColor: 'var(--w-border)' }}
-            >
-              <div className="text-[10.5px]" style={{ color: 'var(--w-muted)' }}>
-                {label}
-              </div>
-              <div className="mt-0.5 truncate text-[13px] font-bold">{value}</div>
-            </div>
-          ))}
-        </div>
-
-        <div className={section} style={{ color: 'var(--w-muted)' }}>
-          Recent orders
-        </div>
-        {(detail?.orders ?? []).length === 0 ? (
-          <div className="text-[12px]" style={{ color: 'var(--w-muted)' }}>
-            No orders yet.
-          </div>
-        ) : (
-          (detail?.orders ?? []).slice(0, 3).map((o: any) => (
-            <div
-              key={o.id}
-              className="flex items-center justify-between gap-2 py-2"
-              style={{ borderBottom: '1px solid var(--w-border)' }}
-            >
-              <span className="min-w-0">
-                <span
-                  className="block truncate text-[12.5px] font-semibold"
-                  style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                >
-                  #{o.order_number || o.shopify_order_id}
-                </span>
-                <span className="block text-[11px]" style={{ color: 'var(--w-muted)' }}>
-                  {relTime(o.shopify_created_at)} · {money(o.total_price, o.currency ?? 'EUR')}
-                </span>
-              </span>
-              <Pill tone={o.financial_status === 'paid' ? 'green' : o.is_cod ? 'amber' : 'gray'}>
-                {o.is_cod && o.financial_status !== 'paid' ? 'COD pending' : o.financial_status || 'pending'}
-              </Pill>
-            </div>
-          ))
-        )}
-
-        <div className={section} style={{ color: 'var(--w-muted)' }}>
-          Open deals
-        </div>
-        {(detail?.deals ?? []).length === 0 ? (
-          <div className="text-[12px]" style={{ color: 'var(--w-muted)' }}>
-            No open deals.
-          </div>
-        ) : (
-          (detail?.deals ?? []).map((d: any) => (
-            <div
-              key={d.id}
-              className="mb-1.5 rounded-lg border px-2.5 py-2"
-              style={{ background: 'var(--w-card2)', borderColor: 'var(--w-border)' }}
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="truncate text-[12.5px] font-bold">{d.title}</span>
-                <span className="text-[12.5px] font-bold" style={{ color: '#2563EB' }}>
-                  {money(d.value, d.currency)}
-                </span>
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--w-muted)' }}>
-                Stage: {d.stage_name ?? '—'}
-              </div>
-            </div>
-          ))
-        )}
-
-        <div className={section} style={{ color: 'var(--w-muted)' }}>
-          Browsing &amp; cart
-        </div>
-        {detail?.openCheckout ? (
-          <div className="text-[12px]" style={{ color: 'var(--w-muted)' }}>
-            🔗 Checkout started {relTime(detail.openCheckout.shopify_created_at)}, not completed —{' '}
-            <b style={{ color: 'var(--w-text)' }}>
-              {money(detail.openCheckout.total_price, detail.openCheckout.currency ?? 'EUR')}
-            </b>
-          </div>
-        ) : (
-          <div className="text-[12px]" style={{ color: 'var(--w-muted)' }}>
-            No open cart right now.
-          </div>
-        )}
-
-        <div className={section} style={{ color: 'var(--w-muted)' }}>
-          Notes
-        </div>
-        <NoteComposer contactId={conversation.contact_id} notes={detail?.notes ?? []} onSaved={onToast} />
-      </div>
-    </div>
-  )
-}
-
-function NoteComposer({
-  contactId,
-  notes,
-  onSaved,
-}: {
-  contactId: string
-  notes: any[]
-  onSaved: (t: string) => void
-}) {
-  const [value, setValue] = useState('')
-  const [list, setList] = useState(notes)
-
-  useEffect(() => setList(notes), [notes])
-
-  async function save() {
-    const body = value.trim()
-    if (!body) return
-    const res = await fetch(`/api/contacts/${contactId}/notes`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body }),
-    })
-    if (res.ok) {
-      const json = await res.json()
-      setList((prev) => [json.note, ...prev])
-      setValue('')
-      onSaved('Note saved')
-    }
-  }
-
-  return (
-    <>
-      <div className="flex gap-1.5">
-        <input
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && save()}
-          placeholder="Add a note…"
-          className="min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-[12.5px] outline-none"
-          style={{ background: 'var(--w-canvas)', borderColor: 'var(--w-border)' }}
-        />
-        <Button size="sm" onClick={save} disabled={!value.trim()}>
-          Add
-        </Button>
-      </div>
-      <div className="mt-2 flex flex-col gap-1.5">
-        {list.slice(0, 5).map((n: any) => (
-          <div
-            key={n.id}
-            className="rounded-lg px-2.5 py-1.5 text-[12px]"
-            style={{ background: 'var(--w-card2)' }}
-          >
-            {n.body}
-            <div className="mt-0.5 text-[10.5px]" style={{ color: 'var(--w-muted)' }}>
-              {n.author_name || 'You'} · {relTime(n.created_at)}
-            </div>
-          </div>
-        ))}
-      </div>
-    </>
-  )
-}
-
-/* ==================================================================== */
-/* Template picker + new chat                                            */
-/* ==================================================================== */
-
-export function TemplatePickerModal({
-  open,
-  onClose,
-  templates,
-  onSend,
-}: {
-  open: boolean
-  onClose: () => void
-  templates: MessageTemplate[]
-  onSend: (name: string, language: string, variables: string[], headerImage?: string) => void
-}) {
-  const [picked, setPicked] = useState<MessageTemplate | null>(null)
-  const [vars, setVars] = useState<string[]>([])
-  const [headerImage, setHeaderImage] = useState('')
-
-  const approved = templates.filter((t) => t.status === 'APPROVED')
-
-  useEffect(() => {
-    if (!open) {
-      setPicked(null)
-      setVars([])
-      setHeaderImage('')
-    }
-  }, [open])
-
-  const varCount = picked ? countVariables(picked.body_text ?? '') : 0
-  const hasImageHeader = ((picked as any)?.header_type ?? 'none') === 'image'
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={picked ? `Send "${picked.name}"` : 'Choose a template'}
-      width={560}
-      footer={
-        picked ? (
-          <>
-            <Button onClick={() => setPicked(null)}>Back</Button>
-            <Button
-              variant="primary"
-              onClick={() => onSend(picked.name, picked.language, vars.slice(0, varCount), headerImage.trim())}
-              disabled={
-                vars.slice(0, varCount).some((v) => !v?.trim()) || (hasImageHeader && !headerImage.trim())
-              }
-            >
-              Send template
-            </Button>
-          </>
-        ) : null
-      }
-    >
-      {approved.length === 0 && (
-        <div className="py-6 text-center text-[13px]" style={{ color: 'var(--w-muted)' }}>
-          No Approved templates yet. Sync them from Meta on the Templates screen.
-        </div>
-      )}
-
-      {!picked &&
-        approved.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => {
-              setPicked(t)
-              setVars(Array(countVariables(t.body_text ?? '')).fill(''))
-              setHeaderImage((t as any).header_media_url || (t as any).sample_values?.header_url || '')
-            }}
-            className="mb-1.5 block w-full cursor-pointer rounded-lg border p-3 text-left"
-            style={{ background: 'var(--w-card2)', borderColor: 'var(--w-border)' }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold">{t.name}</span>
-              <Pill tone="gray">{t.language}</Pill>
-            </div>
-            <div className="mt-1 line-clamp-2 text-[12px]" style={{ color: 'var(--w-muted)' }}>
-              {t.body_text}
-            </div>
-          </button>
-        ))}
-
-      {picked && (
-        <>
-          <div
-            className="mb-3 overflow-hidden rounded-lg text-[13px] leading-relaxed"
-            style={{ background: 'var(--w-bubble-out)', color: '#111827' }}
-          >
-            {hasImageHeader && headerImage.trim() && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={headerImage} alt="" className="w-full object-cover" style={{ maxHeight: 140 }} />
-            )}
-            <div className="p-3">
-              {(picked.body_text ?? '').replace(/\{\{(\d+)\}\}/g, (_m, n) => vars[Number(n) - 1] || `{{${n}}}`)}
-            </div>
-          </div>
-
-          {hasImageHeader && (
-            <label className="mb-2 block">
-              <span className="mb-1 block text-[12px] font-medium">Header image URL</span>
-              <input
-                value={headerImage}
-                onChange={(e) => setHeaderImage(e.target.value)}
-                placeholder="https://cdn.shopify.com/…/photo.jpg"
-                className="w-full rounded-lg border px-3 py-2 text-[13px] outline-none"
-                style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
-              />
-              <span className="mt-1 block text-[11px]" style={{ color: 'var(--w-muted)' }}>
-                This template has an image header — the customer receives this image above the text.
-              </span>
-            </label>
-          )}
-          {Array.from({ length: varCount }).map((_, i) => (
-            <label key={i} className="mb-2 block">
-              <span className="mb-1 block text-[12px] font-medium">Variable {`{{${i + 1}}}`}</span>
-              <input
-                value={vars[i] ?? ''}
-                onChange={(e) => setVars((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))}
-                className="w-full rounded-lg border px-3 py-2 text-[13px] outline-none"
-                style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
-              />
-            </label>
-          ))}
-          {varCount === 0 && (
-            <div className="text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
-              This template has no variables.
-            </div>
-          )}
-        </>
-      )}
-    </Modal>
-  )
-}
-
-function countVariables(body: string) {
-  const found = [...body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]))
-  return found.length ? Math.max(...found) : 0
-}
-
-function NewChatModal({
-  channel,
-  open,
-  onClose,
-  onCreated,
-}: {
-  channel: Channel
-  open: boolean
-  onClose: () => void
-  onCreated: (conversationId: string) => void
-}) {
-  const [address, setAddress] = useState('')
-  const [name, setName] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const byEmail = channel === 'email'
-
-  // A number typed for one inbox means nothing in the other.
-  useEffect(() => {
-    setAddress('')
-    setError('')
-  }, [channel])
-
-  async function create() {
-    setError('')
-    setBusy(true)
-    try {
-      const res = await fetch('/api/conversations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [byEmail ? 'email' : 'phone']: address, name }),
-      })
-      const json = await res.json()
-      if (!res.ok) {
-        setError(json.error ?? 'Could not start the chat')
-        return
-      }
-      onCreated(json.conversation_id)
-      setAddress('')
-      setName('')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={byEmail ? 'New email' : 'New WhatsApp chat'}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={create} disabled={!address.trim()}>
-            {byEmail ? 'Write email' : 'Start chat'}
-          </Button>
-        </>
-      }
-    >
-      <label className="mb-3 block">
-        <span className="mb-1.5 block text-[12.5px] font-medium">{byEmail ? 'Email address' : 'Phone number'}</span>
-        <input
-          type={byEmail ? 'email' : 'tel'}
-          value={address}
-          onChange={(e) => setAddress(e.target.value)}
-          placeholder={byEmail ? 'nombre@negocio.es' : '+34 600 123 456'}
-          className="w-full rounded-lg border px-3 py-2 text-[13px] outline-none"
-          style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
-        />
-        <span className="mt-1 block text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
-          {byEmail ? '' : 'Include the country code. '}Existing contacts are matched automatically, so replies land in the same
-          thread.
-        </span>
-      </label>
-      <label className="block">
-        <span className="mb-1.5 block text-[12.5px] font-medium">Name (optional)</span>
-        <input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="w-full rounded-lg border px-3 py-2 text-[13px] outline-none"
-          style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
-        />
-      </label>
-      {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
-          {error}
-        </div>
-      )}
-      {!byEmail && (
-        <div className="mt-3 text-[12px]" style={{ color: 'var(--w-muted)' }}>
-          Outside the 24-hour window you can only open with an approved template.
-        </div>
-      )}
-    </Modal>
   )
 }

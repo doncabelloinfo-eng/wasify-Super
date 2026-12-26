@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next'
+import { APP_NAME } from '@/lib/brand'
 
 /**
  * What Chrome installs on the phone. It opens full screen with its own icon;
@@ -10,8 +11,8 @@ import type { MetadataRoute } from 'next'
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: '/',
-    name: 'Wasify',
-    short_name: 'Wasify',
+    name: APP_NAME,
+    short_name: APP_NAME,
     description: 'WhatsApp and email inbox, leads and dashboard.',
     start_url: '/dashboard',
     scope: '/',

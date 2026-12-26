@@ -52,7 +52,8 @@ export function LineChart({
 
   return (
     <>
-      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height }} preserveAspectRatio="none">
+      <div className="relative">
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ display: 'block', width: '100%', height }} preserveAspectRatio="none">
         <g stroke="var(--w-border)" strokeWidth={1}>
           {gridYs.map((y, i) => (
             <line key={i} x1={0} y1={y} x2={W} y2={y} />
@@ -71,12 +72,14 @@ export function LineChart({
             vectorEffect="non-scaling-stroke"
           />
         ))}
-        {[1, 0.75, 0.5, 0.25].map((f, i) => (
-          <text key={i} x={2} y={H - PAD - f * (H - PAD * 2) - 4} fontSize={10} fill="var(--w-muted)">
-            {formatTick(max * f)}
-          </text>
-        ))}
       </svg>
+        {/* Outside the drawing, which is stretched to the width of the card. */}
+        {[1, 0.75, 0.5, 0.25].map((f) => (
+          <span key={f} className="absolute left-0.5 text-[10.5px] leading-none" style={{ top: H - PAD - f * (H - PAD * 2) - 13, color: 'var(--w-muted)' }}>
+            {formatTick(max * f)}
+          </span>
+        ))}
+      </div>
       {xLabels && xLabels.length > 0 && (
         <div
           className="flex justify-between px-1.5 pt-0.5 text-[10.5px]"

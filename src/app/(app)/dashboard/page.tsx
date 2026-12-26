@@ -42,6 +42,8 @@ const ACTIVITY_TONE: Record<string, string> = {
   system: '#F59E0B',
 }
 
+const SHOP_OPEN = 'wasify-shop-numbers'
+
 type Data = Awaited<ReturnType<typeof fetchDashboard>>
 
 async function fetchDashboard(days: number) {
@@ -61,7 +63,7 @@ function delta(current: number, previous: number, unit: 'pp' | '%' | 'abs' = '%'
   if (previous === 0 && current === 0) return { text: '—', color: 'var(--w-muted)' }
   const diff = current - previous
   const good = diff >= 0
-  const color = diff === 0 ? 'var(--w-muted)' : good ? '#16A34A' : '#EF4444'
+  const color = diff === 0 ? 'var(--w-muted)' : good ? 'var(--w-green-text)' : 'var(--w-error-text)'
   const sign = diff > 0 ? '+' : diff < 0 ? '−' : ''
   const abs = Math.abs(diff)
 
@@ -76,6 +78,9 @@ export default function DashboardPage() {
   const [data, setData] = useState<Data | null>(null)
   const [error, setError] = useState('')
   const [rangeOpen, setRangeOpen] = useState(false)
+  /** The online shop's numbers. Closed at first: this desk is for the B2B leads. */
+  const [shop, setShop] = useState(false)
+  useEffect(() => setShop(localStorage.getItem(SHOP_OPEN) === '1'), [])
 
   const load = useCallback(() => {
     setError('')
@@ -85,8 +90,8 @@ export default function DashboardPage() {
   }, [days])
 
   useEffect(() => {
-    load()
-  }, [load])
+    if (shop) load()
+  }, [load, shop])
 
   const rangeLabel = RANGES.find((r) => r.days === days)?.label ?? `Last ${days} days`
   const k = data?.kpis
@@ -118,12 +123,8 @@ export default function DashboardPage() {
     <Page>
       <PageHeader
         title="Dashboard"
-        subtitle={
-          data
-            ? `${rangeLabel} · ${new Date(data.range.from).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} – ${new Date(data.range.to).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`
-            : rangeLabel
-        }
-        actions={
+        subtitle="What waits for you, and how the B2B leads stand"
+        actions={shop && (
           <>
             <div data-popover className="relative">
               <Button onClick={() => setRangeOpen((v) => !v)}>{rangeLabel} ▾</Button>
@@ -147,7 +148,7 @@ export default function DashboardPage() {
                       className="w-full cursor-pointer rounded-lg border-0 bg-transparent px-2.5 py-2 text-left text-[13px]"
                       style={{
                         background: r.days === days ? 'var(--w-greentint)' : 'transparent',
-                        color: r.days === days ? '#15803D' : 'var(--w-text)',
+                        color: r.days === days ? 'var(--w-green-text)' : 'var(--w-text)',
                         fontWeight: r.days === days ? 600 : 500,
                       }}
                     >
@@ -158,23 +159,35 @@ export default function DashboardPage() {
               )}
             </div>
             <span data-r="hide">
-              <Button variant="primary" onClick={() => window.print()}>
-                Export report
+              <Button onClick={() => window.print()}>
+                Print
               </Button>
             </span>
           </>
-        }
+        )}
       />
 
+      <PhoneCard />
+      <DeskBlock />
+
+      <button
+        onClick={() => {
+          localStorage.setItem(SHOP_OPEN, shop ? '0' : '1')
+          setShop(!shop)
+        }}
+        aria-expanded={shop}
+        className="mb-3.5 flex min-h-10 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[14.5px] font-semibold"
+        style={{ color: 'var(--w-text)' }}
+      >
+        Shop and message numbers <span aria-hidden>{shop ? '▾' : '▸'}</span>
+      </button>
+
+      {shop && <>
       {error && (
         <div className="mb-4">
           <ErrorState error={error} onRetry={load} />
         </div>
       )}
-
-      <PhoneCard />
-      <DeskBlock />
-
       {/* KPI grid */}
       <div
         className="w-tiles mb-5 grid gap-3.5"
@@ -184,7 +197,7 @@ export default function DashboardPage() {
           <Card key={i} padding={0} style={{ padding: '16px 18px' }}>
             {data ? (
               <>
-                <div className="truncate text-[12px] font-medium" style={{ color: 'var(--w-muted)' }}>
+                <div className="text-[12.5px] font-medium leading-snug" style={{ color: 'var(--w-muted)' }}>
                   {kpi.label}
                 </div>
                 <div className="mt-[5px] text-[24px] font-bold tracking-[-0.02em]">{kpi.value}</div>
@@ -275,7 +288,7 @@ export default function DashboardPage() {
                       className="h-full rounded-full"
                       style={{
                         width: `${Math.min(100, (data.numberHealth.used / Math.max(1, tierCap(data.numberHealth.tier))) * 100)}%`,
-                        background: '#16A34A',
+                        background: 'var(--w-btn)',
                       }}
                     />
                   </div>
@@ -345,7 +358,7 @@ export default function DashboardPage() {
                     <Td align="right">{num(f.completed)}</Td>
                     <Td align="right">{f.revenue ? money(f.revenue) : '—'}</Td>
                     <Td align="right">{f.cost ? money(f.cost) : '—'}</Td>
-                    <Td align="right" style={{ color: f.roi ? '#16A34A' : 'var(--w-muted)', fontWeight: 600 }}>
+                    <Td align="right" style={{ color: f.roi ? 'var(--w-green-text)' : 'var(--w-muted)', fontWeight: 600 }}>
                       {f.roi ? `${f.roi.toFixed(1)}×` : '—'}
                     </Td>
                   </tr>
@@ -469,6 +482,7 @@ export default function DashboardPage() {
           </Table>
         )}
       </Card>
+      </>}
     </Page>
   )
 }

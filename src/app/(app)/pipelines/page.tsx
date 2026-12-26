@@ -1,10 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import {
   Button, Card, CardTitle, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Table, TableSkeleton, Td, Th, ToastProvider, money, num, relTime, useToast,
+  Table, TableSkeleton, Td, Th, ToastProvider, money, num, relTime, useAsk, useToast,
 } from '@/components/ui'
+import type { StageKey } from '@/lib/b2b/facts'
+import { MoveBox } from '../leads/MoveBox'
 import { Funnel } from '@/components/charts'
 import { IconPipelines, IconPlus, IconTrash } from '@/components/icons'
 import { avatarColors, contactLabel, initialsOf } from '@/lib/phone'
@@ -19,7 +22,12 @@ export default function PipelinesPage() {
 
 function PipelinesScreen() {
   const toast = useToast()
+  const ask = useAsk()
+  const router = useRouter()
   const [data, setData] = useState<any>(null)
+  const [pipelineId, setPipelineId] = useState('')
+  /** A B2B lead dropped on another stage: asked first, because customers get messages. */
+  const [moving, setMoving] = useState<{ leadId: string; to: StageKey } | null>(null)
   const [error, setError] = useState('')
   const [view, setView] = useState<'board' | 'list'>('board')
   const [dealModal, setDealModal] = useState<any>(null)
@@ -42,8 +50,12 @@ function PipelinesScreen() {
     load()
   }, [load])
 
-  const stages = data?.stages ?? []
-  const deals = data?.deals ?? []
+  const pipelines = data?.pipelines ?? []
+  // The B2B board first: that is the one that is worked every day.
+  const shownId = pipelineId || data?.stages.find((s: any) => s.stage_key)?.pipeline_id || pipelines[0]?.id
+  const stages = useMemo(() => (data?.stages ?? []).filter((s: any) => s.pipeline_id === shownId), [data, shownId])
+  const deals = useMemo(() => (data?.deals ?? []).filter((d: any) => stages.some((s: any) => s.id === d.stage_id)), [data, stages])
+  const open = (d: any) => (d.lead_id ? router.push(`/leads?id=${d.lead_id}`) : setDealModal(d))
 
   const metrics = useMemo(() => {
     const total = deals.reduce((s: number, d: any) => s + Number(d.value ?? 0), 0)
@@ -61,6 +73,11 @@ function PipelinesScreen() {
   }, [deals, stages])
 
   async function move(dealId: string, stageId: string) {
+    const deal = deals.find((d: any) => d.id === dealId)
+    const stage = stages.find((s: any) => s.id === stageId)
+    if (!deal || deal.stage_id === stageId) return
+    if (deal.lead_id) return setMoving({ leadId: deal.lead_id, to: stage.stage_key })
+
     // Optimistic: the card should follow the cursor immediately.
     setData((d: any) => ({
       ...d,
@@ -74,22 +91,18 @@ function PipelinesScreen() {
     })
 
     if (!res.ok) {
-      toast('Could not move the deal', 'red')
+      toast((await res.json().catch(() => ({}))).error ?? 'Could not move the deal', 'red')
       load()
       return
     }
-
-    const stage = stages.find((s: any) => s.id === stageId)
-    if (stage?.is_won || stage?.is_lost) {
-      toast(stage.is_won ? 'Deal marked won 🎉' : 'Deal marked lost')
-      load()
-    }
+    toast(`Moved to ${stage.name}`)
+    if (stage.is_won || stage.is_lost) load()
   }
 
   async function removeDeal(id: string) {
-    if (!confirm('Delete this deal?')) return
-    await fetch(`/api/deals?id=${id}`, { method: 'DELETE' })
-    toast('Deal deleted')
+    if ((await ask({ title: 'Delete this deal?', body: 'This cannot be undone.', yes: 'Delete', danger: true })) === null) return
+    const res = await fetch(`/api/deals?id=${id}`, { method: 'DELETE' })
+    toast(res.ok ? 'Deal deleted' : 'Could not delete the deal', res.ok ? 'green' : 'red')
     load()
   }
 
@@ -97,9 +110,14 @@ function PipelinesScreen() {
     <Page>
       <PageHeader
         title="Pipelines"
-        subtitle="Wholesale & B2B deals · drag cards between stages"
+        subtitle="Drag a card to another stage. A B2B card opens its lead"
         actions={
           <>
+            {pipelines.length > 1 && (
+              <Select aria-label="Pipeline" value={shownId} onChange={(e) => setPipelineId(e.target.value)}>
+                {pipelines.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </Select>
+            )}
             <div className="flex overflow-hidden rounded-lg border" style={{ borderColor: 'var(--w-border)' }}>
               {(['board', 'list'] as const).map((v) => (
                 <button
@@ -107,7 +125,7 @@ function PipelinesScreen() {
                   onClick={() => setView(v)}
                   className="cursor-pointer border-0 px-3 py-[7px] text-[12.5px] font-medium capitalize"
                   style={{
-                    background: view === v ? '#16A34A' : 'var(--w-card)',
+                    background: view === v ? 'var(--w-btn)' : 'var(--w-card)',
                     color: view === v ? '#fff' : 'var(--w-muted)',
                   }}
                 >
@@ -156,8 +174,8 @@ function PipelinesScreen() {
       ) : (
         <>
           <div
-            className="mb-4 grid gap-3.5"
-            style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}
+            className="w-tiles mb-4 grid gap-3.5"
+            style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}
           >
             {[
               ['Pipeline value', money(metrics.total)],
@@ -165,11 +183,11 @@ function PipelinesScreen() {
               ['Open deals', num(metrics.count)],
               ['Avg stage age', `${metrics.avgAge.toFixed(1)} days`],
             ].map(([label, value]) => (
-              <Card key={label} padding={0} style={{ padding: '16px 18px' }}>
+              <Card key={label} padding={0} style={{ padding: '10px 14px' }}>
                 <div className="text-[12px] font-medium" style={{ color: 'var(--w-muted)' }}>
                   {label}
                 </div>
-                <div className="mt-1 text-[22px] font-bold tracking-[-0.02em]">{value}</div>
+                <div className="text-[18px] font-bold tracking-[-0.02em]">{value}</div>
               </Card>
             ))}
           </div>
@@ -202,7 +220,7 @@ function PipelinesScreen() {
                       <span className="flex items-center gap-1.5 text-[13px] font-semibold">
                         <span
                           className="h-2 w-2 rounded-full"
-                          style={{ background: stage.is_won ? '#16A34A' : stage.is_lost ? '#EF4444' : stage.color ?? '#6B7280' }}
+                          style={{ background: stage.is_won ? 'var(--w-btn)' : stage.is_lost ? '#EF4444' : stage.color ?? '#6B7280' }}
                         />
                         {stage.name}
                       </span>
@@ -220,13 +238,16 @@ function PipelinesScreen() {
                             draggable
                             onDragStart={() => setDragging(d.id)}
                             onDragEnd={() => setDragging(null)}
-                            onClick={() => setDealModal(d)}
+                            onClick={() => open(d)}
+                            onKeyDown={(e) => e.key === 'Enter' && open(d)}
+                            role="button"
+                            tabIndex={0}
                             className={`cursor-grab rounded-[10px] border p-2.5 ${dragging === d.id ? 'w-dragging' : ''}`}
                             style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <span className="text-[12.5px] font-semibold leading-snug">{d.title}</span>
-                              <span className="whitespace-nowrap text-[12.5px] font-bold" style={{ color: '#2563EB' }}>
+                              <span className="whitespace-nowrap text-[12.5px] font-bold" style={{ color: 'var(--w-info-text)' }}>
                                 {money(d.value, d.currency)}
                               </span>
                             </div>
@@ -285,7 +306,7 @@ function PipelinesScreen() {
                   </thead>
                   <tbody>
                     {deals.map((d: any) => (
-                      <tr key={d.id} className="cursor-pointer" onClick={() => setDealModal(d)}>
+                      <tr key={d.id} className="cursor-pointer" onClick={() => open(d)}>
                         <Td className="font-medium">{d.title}</Td>
                         <Td>{contactLabel(d.contacts)}</Td>
                         <Td>
@@ -299,16 +320,17 @@ function PipelinesScreen() {
                           {relTime(d.stage_entered_at)}
                         </Td>
                         <Td align="right">
-                          <button
+                          {!d.lead_id && <button
+                            aria-label={`Delete ${d.title}`}
                             onClick={(e) => {
                               e.stopPropagation()
                               removeDeal(d.id)
                             }}
-                            className="cursor-pointer border-0 bg-transparent p-1"
+                            className="w-icon-btn cursor-pointer border-0 bg-transparent p-1"
                             style={{ color: 'var(--w-muted)' }}
                           >
                             <IconTrash size={13} />
-                          </button>
+                          </button>}
                         </Td>
                       </tr>
                     ))}
@@ -334,6 +356,7 @@ function PipelinesScreen() {
         </>
       )}
 
+      {moving && <MoveBox leadId={moving.leadId} to={moving.to} onClose={() => setMoving(null)} onMoved={() => { setMoving(null); load() }} />}
       {dealModal && (
         <DealModal
           deal={dealModal}
@@ -468,7 +491,7 @@ function DealModal({
       />
 
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}

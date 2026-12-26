@@ -117,7 +117,7 @@ export function companyNote(lead: any): string {
     ['NIF', lead.tax_id],
     ['Address', lead.address],
   ]
-  return ['Request created by Wasify. No permission to order yet.',
+  return ['Request created by the B2B app. No permission to order yet.',
     ...lines.filter(([, v]) => v && String(v).trim()).map(([k, v]) => `${k}: ${String(v).replace(/\s+/g, ' ').trim()}`),
   ].join('\n').slice(0, 4000)
 }

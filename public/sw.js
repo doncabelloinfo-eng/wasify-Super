@@ -25,7 +25,7 @@ self.addEventListener('push', (event) => {
     const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     // They are looking at the app: the screen already shows it.
     if (pages.some((p) => p.focused && p.visibilityState === 'visible')) return
-    await self.registration.showNotification(alert.title || 'Wasify', {
+    await self.registration.showNotification(alert.title || 'New message', {
       body: alert.body || '',
       icon: '/icon-192.png',
       badge: '/badge-96.png',

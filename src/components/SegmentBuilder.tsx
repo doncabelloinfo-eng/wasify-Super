@@ -114,7 +114,7 @@ export function SegmentBuilder({
                 <button
                   onClick={() => setGroup(gi, { ...group, op: group.op === 'and' ? 'or' : 'and' })}
                   className="cursor-pointer rounded border-0 px-1.5 py-0.5 text-[11px] font-bold"
-                  style={{ background: 'var(--w-greentint)', color: '#16A34A' }}
+                  style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
                 >
                   {group.op === 'and' ? 'ALL' : 'ANY'}
                 </button>{' '}
@@ -158,7 +158,7 @@ export function SegmentBuilder({
                   conditions: [...group.conditions, { field: 'total_spent', operator: 'gte', value: '' }],
                 })
               }
-              style={{ marginTop: 4, color: '#16A34A' }}
+              style={{ marginTop: 4, color: 'var(--w-green-text)' }}
             >
               <IconPlus size={13} /> Add condition
             </Button>

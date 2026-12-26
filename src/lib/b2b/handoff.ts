@@ -67,6 +67,7 @@ export async function personTookOver(db: any, userId: string, conversationId: st
   await db.from('conversations').update(patch).eq('id', conversationId).eq('user_id', userId)
   await db.from('ai_replies').update({ status: 'discarded', decided_at: now }).eq('conversation_id', conversationId).eq('status', 'draft')
   await db.from('chatbot_handoffs').update({ resolved_at: now }).eq('conversation_id', conversationId).is('resolved_at', null)
+  await db.from('notifications').update({ read_at: now }).eq('user_id', userId).is('read_at', null).like('link', `%${conversationId}%`)
 
   const { cancelJobs } = await import('./jobs')
   const { data: leads } = await db.from('b2b_leads').select('id').eq('user_id', userId).eq('contact_id', contactId).is('closed_at', null)

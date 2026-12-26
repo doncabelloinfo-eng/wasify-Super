@@ -22,7 +22,7 @@ export async function GET() {
       supabase.from('ai_replies').select(`id, conversation_id, channel, created_at, ${CONTACT}`).eq('status', 'draft').order('created_at', { ascending: false }).limit(30),
       supabase.from('chatbot_handoffs').select(`id, conversation_id, reason, created_at, conversations:conversation_id (${CONTACT})`)
         .is('resolved_at', null).not('summary', 'is', null).order('created_at', { ascending: false }).limit(30),
-      supabase.from('b2b_leads').select('id, business_name, stage, stage_at, verification, created_at').eq('is_test', false).is('duplicate_of', null).limit(5000),
+      supabase.from('b2b_leads').select(`id, business_name, stage, stage_at, verification, created_at, ${CONTACT}`).eq('is_test', false).is('duplicate_of', null).limit(5000),
       supabase.from('b2b_orders').select('total, paid_at, b2b_leads!inner (is_test)').eq('b2b_leads.is_test', false).gt('total', 0).not('paid_at', 'is', null).is('cancelled_at', null).limit(5000),
     ])
     const failed = [convs, drafts, handoffs, leads, orders].find((r) => r.error)
@@ -37,7 +37,7 @@ export async function GET() {
         id: d.id, who: contactLabel(d.contacts), why: 'Reply waiting for your OK', link: `/inbox?c=${d.conversation_id}${d.channel === 'email' ? '&ch=email' : ''}`, at: d.created_at,
       })),
       ...all.filter((l) => l.verification === 'requested' && !CLOSED_STAGES.includes(l.stage)).map((l) => ({
-        id: l.id, who: l.business_name || 'Lead', why: 'Business to verify', link: `/leads?id=${l.id}`, at: l.stage_at,
+        id: l.id, who: l.business_name || contactLabel((l as any).contacts), why: 'Business to verify', link: `/leads?id=${l.id}`, at: l.stage_at,
       })),
     ].sort((a, b) => b.at.localeCompare(a.at))
 

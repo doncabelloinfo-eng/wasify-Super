@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Card, CardTitle, Pill, relTime, useToast } from '@/components/ui'
+import { APP_NAME } from '@/lib/brand'
 import { alertState, alertsOff, alertsOn, canInstall, install, isInstalled, onInstallChange, testAlert, type AlertState } from '@/lib/push-client'
 
 const step = 'mt-1 text-[12.5px] leading-relaxed'
@@ -46,12 +47,12 @@ export function PhoneApp() {
         {app.installed ? (
           <div className={step} style={{ color: 'var(--w-muted)' }}>You are using the installed app.</div>
         ) : app.offer ? (
-          <Button variant="primary" onClick={() => install().then((ok) => ok && toast('Wasify is being installed'))}>Install Wasify</Button>
+          <Button variant="primary" onClick={() => install().then((ok) => ok && toast(`${APP_NAME} is being installed`))}>Install {APP_NAME}</Button>
         ) : (
           <ol className="m-0 list-decimal pl-5">
             <li className={step}>Open this page in Chrome on your Android phone and sign in.</li>
             <li className={step}>Tap ⋮ at the top right, then “Add to Home screen” or “Install app”.</li>
-            <li className={step}>Open Wasify from its new icon, come back here and turn on alerts.</li>
+            <li className={step}>Open {APP_NAME} from its new icon, come back here and turn on alerts.</li>
           </ol>
         )}
       </Card>
@@ -63,7 +64,7 @@ export function PhoneApp() {
           right={alerts === 'on' ? <Pill tone="green">On</Pill> : undefined}
         />
         {alerts === 'blocked' && (
-          <div className={step}>Alerts are blocked for this site. In Chrome open ⋮ › Settings › Site settings › Notifications, allow Wasify, and come back.</div>
+          <div className={step}>Alerts are blocked for this site. In Chrome open ⋮ › Settings › Site settings › Notifications, allow {APP_NAME}, and come back.</div>
         )}
         {alerts === 'unsupported' && <div className={step}>This browser cannot show alerts. Use Chrome, or on an iPhone install the app first.</div>}
         {alerts === 'off' && <Button variant="primary" loading={busy} onClick={() => run(alertsOn, 'Alerts are on')}>Turn on alerts</Button>}

@@ -37,9 +37,9 @@ export function VoiceText({ messageId, voice, canRead, onRead }: {
       {voice?.text && (
         <div className={voice.meaning ? 'mt-1' : ''} style={{ opacity: voice.meaning ? 0.75 : 1 }}>“{voice.text}”</div>
       )}
-      {problem && <div style={{ color: '#B91C1C' }}>{problem}</div>}
+      {problem && <div style={{ color: 'var(--w-error-text)' }}>{problem}</div>}
       {canRead && !voice?.meaning && (
-        <button onClick={read} disabled={busy} className="mt-0.5 cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold" style={{ color: '#2563EB' }}>
+        <button onClick={read} disabled={busy} className="mt-0.5 cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold" style={{ color: 'var(--w-info-text)' }}>
           {busy ? 'Listening…' : voice?.text ? 'Explain it' : 'What does it say?'}
         </button>
       )}

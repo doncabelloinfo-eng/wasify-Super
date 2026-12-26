@@ -2,26 +2,29 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import { Button, ErrorState, Input, Modal, Pill, Select, Skeleton, dateTime, money, useToast, type PillTone } from '@/components/ui'
-import { LEAD_SOURCE, OFFER, SEGMENT_LABEL, STAGES, isEmailKind, kindTitle, stageDef, stageIndex, type StageKey } from '@/lib/b2b/facts'
+import { Button, ErrorState, Input, Modal, Pill, Select, Skeleton, dateTime, money, useAsk, useToast, type PillTone } from '@/components/ui'
+import { LEAD_SOURCE, OFFER, SEGMENT_LABEL, STAGES, STAGE_TONE, isEmailKind, kindTitle, stageDef, stageIndex, trackingLink, type StageKey } from '@/lib/b2b/facts'
 import { mediaSrc } from '@/lib/whatsapp/media-ref'
 import { formatPhone } from '@/lib/phone'
+import { MoveBox } from './MoveBox'
 
 const FIELDS = ['business_name', 'segment', 'postal_code', 'link', 'address', 'tax_id', 'provinces', 'sales_points'] as const
 const JOB_TONE: Record<string, PillTone> = { done: 'green', failed: 'red', held: 'amber', pending: 'blue', running: 'blue', cancelled: 'gray' }
 const JOB_LABEL: Record<string, string> = { done: 'Sent', failed: 'Failed', held: 'Waiting for you', pending: 'Scheduled', running: 'Sending', cancelled: 'Cancelled' }
 const gidNumber = (gid: string) => gid.split('/').pop()
-const ZONE: Record<string, string> = { free: 'Free', taken: 'Taken — goes on the waiting list', unknown: 'Not checked' }
+const ZONE: Record<string, string> = { free: 'Area on the map: free', taken: 'Area on the map: taken, they go on the waiting list', unknown: 'Area on the map: not checked' }
 
 export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const toast = useToast()
+  const ask = useAsk()
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
   const [form, setForm] = useState<Record<string, string>>({})
   const [kit, setKit] = useState('')
   const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState('')
-  const [confirming, setConfirming] = useState<null | 'no_cualificado' | 'company'>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [moving, setMoving] = useState<StageKey | null>(null)
 
   const show = useCallback((json: any) => {
     setData(json)
@@ -42,48 +45,84 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
     load()
   }, [load])
 
-  async function call(method: 'POST' | 'PATCH', body: any, key: string, done?: string) {
-    if (busy) return
-    setBusy(key)
+  const lead = data?.lead
+  /** What was typed and is not saved yet. */
+  const changes: Record<string, any> = {}
+  if (lead) {
+    for (const k of FIELDS) if ((form[k] ?? '').trim() !== (lead[k] ?? '') && !(k === 'segment' && !form[k])) changes[k] = form[k]
+    if (kit.trim() !== (lead.kit_products ?? []).join('\n').trim()) changes.kit_products = kit.split('\n')
+    if (tracking.trim() !== (lead.tracking_url ?? '')) changes.tracking_url = tracking
+  }
+  const unsaved = Object.keys(changes).length > 0
+
+  async function change(method: 'POST' | 'PATCH', body: any): Promise<any | null> {
     try {
       const res = await fetch(`/api/b2b/leads/${id}`, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const json = await res.json()
       if (!res.ok) {
         toast(json.error ?? 'That did not work', 'red')
-        return
+        return null
       }
       show(json)
-      toast(json.message ?? done ?? 'Saved')
       onChanged()
+      return json
     } catch {
-      toast('Network error', 'red')
-    } finally {
-      setBusy('')
-      setConfirming(null)
+      toast('No connection. Nothing was changed.', 'red')
+      return null
     }
   }
 
-  const lead = data?.lead
+  /** Every button saves what was typed first, so it can never be lost or ignored. */
+  async function run(key: string, body: any | null, done: string) {
+    if (busy) return
+    setBusy(key)
+    const saved = !unsaved || (await change('PATCH', changes))
+    const json = saved && (body ? await change('POST', body) : saved)
+    if (json) toast(json.message ?? done)
+    setBusy('')
+    setConfirming(false)
+  }
+
+  async function startMove(to: StageKey) {
+    if (busy || to === lead.stage) return
+    // The box asks for the tracking link itself.
+    if (unsaved) {
+      setBusy('move')
+      const saved = await change('PATCH', changes)
+      setBusy('')
+      if (!saved) return
+    }
+    setMoving(to)
+  }
+
+  async function close() {
+    if (unsaved && (await ask({ title: 'Close without saving?', body: 'What you typed is not saved yet.', yes: 'Close without saving', danger: true })) === null) return
+    onClose()
+  }
+
   const contact = lead?.contacts
+  const proof = lead && (!!lead.verification_note || data.media.length > 0)
+  const link = trackingLink(tracking)
   /** The automatic account request, while it is not done. */
   const request = !lead?.shopify_company_id && data?.jobs.find((j: any) => j.kind === 'SHOPIFY_REQUEST' && ['pending', 'running', 'failed'].includes(j.status))
   const title = lead ? lead.business_name || contact?.name || 'Lead' : 'Lead'
 
   return (
-    <Modal open onClose={onClose} title={title} width={720}>
+    <>
+    <Modal open onClose={close} title={title} width={720}>
       {error && <ErrorState error={error} onRetry={load} />}
       {!error && !lead && <div className="flex flex-col gap-3"><Skeleton h={20} /><Skeleton h={90} /><Skeleton h={160} /></div>}
       {lead && (
         <div className="flex flex-col gap-5 text-[13px]">
           <div className="flex flex-wrap items-center gap-2">
-            <Pill tone="green">{stageDef(lead.stage).name}</Pill>
+            <Pill tone={STAGE_TONE[lead.stage as StageKey]}>{stageDef(lead.stage).name}</Pill>
             {lead.is_test && <Pill tone="blue">Test lead — nobody is messaged</Pill>}
             {contact?.opt_in_status === 'opted_out' && <Pill tone="red">Said STOP</Pill>}
             <span style={{ color: 'var(--w-muted)' }}>{[contact?.name, contact?.phone && formatPhone(contact.phone), contact?.email].filter(Boolean).join(' · ') || 'No contact details'}</span>
             {data.conversation_id && (
               <span className="ml-auto flex gap-3">
-                {contact?.phone && <Link href={`/inbox?c=${data.conversation_id}`} className="font-semibold no-underline" style={{ color: '#16A34A' }}>WhatsApp ›</Link>}
-                {contact?.email && <Link href={`/inbox?c=${data.conversation_id}&ch=email`} className="font-semibold no-underline" style={{ color: '#16A34A' }}>Email ›</Link>}
+                {contact?.phone && <Link href={`/inbox?c=${data.conversation_id}`} className="font-semibold no-underline" style={{ color: 'var(--w-green-text)' }}>WhatsApp ›</Link>}
+                {contact?.email && <Link href={`/inbox?c=${data.conversation_id}&ch=email`} className="font-semibold no-underline" style={{ color: 'var(--w-green-text)' }}>Email ›</Link>}
               </span>
             )}
           </div>
@@ -91,52 +130,42 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
           {contact?.chat_summary && <div className="rounded-lg px-3 py-2.5" style={{ background: 'var(--w-canvas)' }}>{contact.chat_summary}</div>}
 
           {/* ------------- the decision only a person takes ------------- */}
-          {!lead.verified_at && !lead.closed_at && (
+          {!lead.verified_at && !lead.closed_at ? (
             <Section title="Is it a real business?">
-              {lead.verification_note && <p className="mb-2">{lead.verification_note}</p>}
-              {data.media.length > 0 && (
-                <div className="mb-2.5 flex flex-wrap gap-2">
-                  {data.media.map((m: any) => {
-                    const src = mediaSrc(m)
-                    if (!src) return null
-                    return m.content_type === 'image'
-                      ? <a key={m.id} href={src} target="_blank" rel="noreferrer"><img src={src} alt="Photo sent by the business" className="h-36 rounded-lg object-cover" /></a>
-                      : <a key={m.id} href={src} target="_blank" rel="noreferrer">Open file</a>
-                  })}
-                </div>
-              )}
-              {!lead.verification_note && !data.media.length && <p className="mb-2" style={{ color: 'var(--w-muted)' }}>They have not sent any proof yet.</p>}
+              {proof ? <Proof lead={lead} media={data.media} /> : <p className="mb-2" style={{ color: 'var(--w-muted)' }}>They have not sent any proof yet.</p>}
               <div className="flex flex-wrap items-center gap-2">
-                <Button variant="primary" loading={busy === 'verify'} onClick={() => call('POST', { action: 'move', stage: 'verificado' }, 'verify', 'Business verified')}>Verify</Button>
-                {confirming === 'no_cualificado' ? (
-                  <>
-                    <Button variant="danger" loading={busy === 'reject'} onClick={() => call('POST', { action: 'move', stage: 'no_cualificado' }, 'reject', 'Lead closed')}>Yes, reject</Button>
-                    <Button variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
-                  </>
-                ) : (
-                  <Button onClick={() => setConfirming('no_cualificado')}>Reject</Button>
-                )}
+                <Button variant="primary" disabled={!!busy} onClick={() => startMove('verificado')}>Verify…</Button>
+                <Button disabled={!!busy} onClick={() => startMove('no_cualificado')}>Reject…</Button>
+                <span className="text-[12px]" style={{ color: 'var(--w-muted)' }}>You see what the customer gets before anything happens.</span>
               </div>
             </Section>
+          ) : proof && (
+            <details>
+              <summary className="cursor-pointer text-[13.5px] font-semibold">Proof of the business</summary>
+              <div className="mt-2"><Proof lead={lead} media={data.media} /></div>
+            </details>
           )}
 
           <Section title="Stage">
             <div className="flex flex-wrap items-end gap-2.5">
-              <Select
-                className="w-[210px]" aria-label="Stage" value={lead.stage} disabled={!!busy}
-                onChange={(e) => call('POST', { action: 'move', stage: e.target.value, tracking_url: tracking }, 'move', `Moved to ${stageDef(e.target.value as StageKey).name}`)}
-              >
+              <Select className="w-[210px]" aria-label="Stage" value={lead.stage} disabled={!!busy} onChange={(e) => startMove(e.target.value as StageKey)}>
                 {STAGES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </Select>
-              {lead.verified_at && stageIndex(lead.stage) <= stageIndex('kit_enviado') && (
-                <>
-                  <Input className="min-w-[230px] flex-1" label="Tracking link of the kit" placeholder="https://" value={tracking} onChange={(e) => setTracking(e.target.value)} />
-                  {lead.stage !== 'kit_enviado' && (
-                    <Button variant="primary" disabled={!tracking.trim()} loading={busy === 'kit'} onClick={() => call('POST', { action: 'move', stage: 'kit_enviado', tracking_url: tracking }, 'kit', 'Kit marked as sent')}>Kit sent</Button>
-                  )}
-                </>
+              {lead.verified_at && stageIndex(lead.stage) < stageIndex('kit_enviado') && (
+                <Button variant="primary" disabled={!!busy} onClick={() => startMove('kit_enviado')}>Kit sent…</Button>
               )}
             </div>
+            {lead.verified_at && (lead.tracking_url || lead.stage === 'kit_enviado') && (
+              <div className="mt-3 flex flex-wrap items-end gap-2.5">
+                <Input
+                  className="min-w-[230px] flex-1" label="Tracking link or Correos number of the kit" value={tracking} onChange={(e) => setTracking(e.target.value)}
+                  hint={tracking.trim() && !link ? 'That is not a link or a tracking number' : undefined}
+                />
+                {'tracking_url' in changes ? (
+                  <Button variant="primary" disabled={!!tracking.trim() && !link} loading={busy === 'link'} onClick={() => run('link', null, 'Tracking link saved')}>Save link</Button>
+                ) : lead.tracking_url && <a href={lead.tracking_url} target="_blank" rel="noreferrer" className="pb-2 font-semibold no-underline">Open ›</a>}
+              </div>
+            )}
           </Section>
 
           <Section title="Messages">
@@ -150,11 +179,14 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
                     <Pill tone={JOB_TONE[j.status]}>{JOB_LABEL[j.status]}</Pill>
                     <span className="text-[12px]" style={{ color: 'var(--w-muted)' }}>{dateTime(j.status === 'done' || j.status === 'cancelled' ? j.updated_at : j.run_after)}</span>
                     {['held', 'pending', 'failed'].includes(j.status) && (
-                      <span className="ml-auto"><Button size="sm" loading={busy === j.id} onClick={() => call('POST', { action: 'send', job_id: j.id }, j.id, 'Sent')}>Send now</Button></span>
+                      <span className="ml-auto flex gap-1.5">
+                        <Button size="sm" variant="ghost" disabled={!!busy} loading={busy === `x${j.id}`} onClick={() => run(`x${j.id}`, { action: 'cancel', job_id: j.id }, 'It will not be sent')}>Cancel</Button>
+                        <Button size="sm" disabled={!!busy} loading={busy === j.id} onClick={() => run(j.id, { action: 'send', job_id: j.id }, 'Sent')}>Send now</Button>
+                      </span>
                     )}
                   </div>
-                  <div className="mt-1.5 leading-relaxed" style={{ color: 'var(--w-muted)' }}>{j.text}</div>
-                  {j.last_error && <div className="mt-1 text-[12px]" style={{ color: j.status === 'failed' ? '#DC2626' : 'var(--w-muted)' }}>{j.last_error}</div>}
+                  <div lang="es" className="mt-1.5 leading-relaxed" style={{ color: 'var(--w-muted)' }}>{j.text}</div>
+                  {j.last_error && <div className="mt-1 text-[12px]" style={{ color: j.status === 'failed' ? 'var(--w-error-text)' : 'var(--w-muted)' }}>{j.last_error}</div>}
                 </div>
               ))}
             </div>
@@ -167,7 +199,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
                 <option value="">Not known</option>
                 {Object.entries(SEGMENT_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </Select>
-              <Input label="Postal code" inputMode="numeric" value={form.postal_code} onChange={(e) => setForm({ ...form, postal_code: e.target.value })} hint={lead.segment === 'DIS' ? undefined : `Map place: ${ZONE[lead.zone_status]}`} />
+              <Input label="Postal code" inputMode="numeric" value={form.postal_code} onChange={(e) => setForm({ ...form, postal_code: e.target.value })} hint={lead.segment === 'DIS' ? undefined : ZONE[lead.zone_status]} />
               <Input label="Instagram, web or Google Maps" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} />
               <Input label="Shipping address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
               <Input label="NIF" value={form.tax_id} onChange={(e) => setForm({ ...form, tax_id: e.target.value })} />
@@ -180,33 +212,34 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
             </div>
             <label className="mt-3 block">
               <span className="mb-1.5 block text-[12.5px] font-medium">Kit products, one per line (up to {OFFER.kitItems})</span>
-              <textarea rows={3} value={kit} onChange={(e) => setKit(e.target.value)} className="w-full resize-y rounded-lg border px-3 py-2 text-[13px] outline-none" style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }} />
+              <textarea rows={3} lang="es" spellCheck={false} value={kit} onChange={(e) => setKit(e.target.value)} className="w-full resize-y rounded-lg border px-3 py-2 text-[13px] outline-none" style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }} />
             </label>
             <div className="mt-2.5 flex flex-wrap gap-2">
-              <Button variant="primary" loading={busy === 'save'} onClick={() => call('PATCH', { ...form, segment: form.segment || undefined, kit_products: kit.split('\n') }, 'save', 'Details saved')}>Save details</Button>
+              <Button variant="primary" disabled={!unsaved} loading={busy === 'save'} onClick={() => run('save', null, 'Details saved')}>Save details</Button>
               {lead.segment !== 'DIS' && lead.postal_code && (
-                <Button loading={busy === 'zone'} onClick={() => call('POST', { action: 'zone' }, 'zone', 'Map place checked')}>Check map place</Button>
+                <Button loading={busy === 'zone'} onClick={() => run('zone', { action: 'zone' }, 'Area checked')}>Check if the area is free</Button>
               )}
+              {unsaved && <span className="self-center text-[12.5px] font-semibold" style={{ color: 'var(--w-amber-text)' }}>Not saved yet</span>}
             </div>
           </Section>
 
           <Section title="Shopify">
             <div className="flex flex-wrap items-center gap-2">
               {lead.shopify_customer_id ? <Pill tone="green">Customer saved</Pill> : lead.verified_at && (
-                <Button loading={busy === 'shopify'} onClick={() => call('POST', { action: 'shopify' }, 'shopify', 'Customer saved in Shopify')}>Save as customer</Button>
+                <Button loading={busy === 'shopify'} onClick={() => run('shopify', { action: 'shopify' }, 'Customer saved in Shopify')}>Save as customer</Button>
               )}
-              {lead.account_active_at ? <Pill tone="green">Account approved</Pill> : lead.shopify_company_id ? <Pill tone="amber">Account waiting for your approval</Pill> : confirming === 'company' ? (
+              {lead.account_active_at ? <Pill tone="green">Account approved</Pill> : lead.shopify_company_id ? <Pill tone="amber">Account waiting for your approval</Pill> : confirming ? (
                 <>
                   <span>Create {lead.business_name || contact?.name} as a company, without permission to order?</span>
-                  <Button variant="primary" loading={busy === 'company'} onClick={() => call('POST', { action: 'company' }, 'company')}>Create</Button>
-                  <Button variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
+                  <Button variant="primary" loading={busy === 'company'} onClick={() => run('company', { action: 'company' }, 'Company requested')}>Create</Button>
+                  <Button variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>
                 </>
-              ) : <Button onClick={() => setConfirming('company')}>Request company account</Button>}
+              ) : <Button onClick={() => setConfirming(true)}>Request company account</Button>}
               {lead.shopify_company_id && data.admin_url && (
-                <a href={`${data.admin_url}/companies/${gidNumber(lead.shopify_company_id)}`} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: '#16A34A' }}>Open in Shopify ›</a>
+                <a href={`${data.admin_url}/companies/${gidNumber(lead.shopify_company_id)}`} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: 'var(--w-green-text)' }}>Open in Shopify ›</a>
               )}
             </div>
-            {request && <p className="mt-2 text-[12px]" style={{ color: request.status === 'failed' ? '#DC2626' : 'var(--w-muted)' }}>{request.status === 'failed' ? `The automatic request failed: ${request.last_error}` : 'The account request is on its way.'}</p>}
+            {request && <p className="mt-2 text-[12px]" style={{ color: request.status === 'failed' ? 'var(--w-error-text)' : 'var(--w-muted)' }}>{request.status === 'failed' ? `The automatic request failed: ${request.last_error}` : 'The account request is on its way.'}</p>}
           </Section>
 
           {data.orders.length > 0 && (
@@ -214,7 +247,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
               <div className="flex flex-col gap-1.5">
                 {data.orders.map((o: any) => (
                   <div key={o.id} className="flex flex-wrap items-center gap-2">
-                    <a href={data.admin_url ? `${data.admin_url}/orders/${o.shopify_order_id}` : undefined} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: '#16A34A' }}>{o.order_number ?? 'Order'}</a>
+                    <a href={data.admin_url ? `${data.admin_url}/orders/${o.shopify_order_id}` : undefined} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: 'var(--w-green-text)' }}>{o.order_number ?? 'Order'}</a>
                     <span>{Number(o.total) > 0 ? money(o.total, o.currency ?? 'EUR') : 'Free kit'}</span>
                     <Pill tone={o.cancelled_at ? 'gray' : o.shipped_at ? 'green' : o.paid_at ? 'blue' : 'amber'}>{o.cancelled_at ? 'Cancelled' : o.shipped_at ? 'Shipped' : o.paid_at ? 'Paid' : Number(o.total) > 0 ? 'Not paid' : 'Not shipped'}</Pill>
                     {o.tracking_url && <a href={o.tracking_url} target="_blank" rel="noreferrer">Tracking</a>}
@@ -240,6 +273,27 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
         </div>
       )}
     </Modal>
+    {moving && <MoveBox leadId={id} to={moving} data={data} onClose={() => setMoving(null)} onMoved={(json) => { setMoving(null); show(json); onChanged() }} />}
+    </>
+  )
+}
+
+function Proof({ lead, media }: { lead: any; media: any[] }) {
+  return (
+    <>
+      {lead.verification_note && <p className="mb-2">{lead.verification_note}</p>}
+      {media.length > 0 && (
+        <div className="mb-2.5 flex flex-wrap gap-2">
+          {media.map((m) => {
+            const src = mediaSrc(m)
+            if (!src) return null
+            return m.content_type === 'image'
+              ? <a key={m.id} href={src} target="_blank" rel="noreferrer"><img src={src} alt="Photo sent by the business" className="h-36 rounded-lg object-cover" /></a>
+              : <a key={m.id} href={src} target="_blank" rel="noreferrer">Open file</a>
+          })}
+        </div>
+      )}
+    </>
   )
 }
 

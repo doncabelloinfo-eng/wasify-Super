@@ -58,8 +58,8 @@ export function DeskBlock() {
           <Card key={i} padding={0}>
             {t ? (
               <Link href={t.href} className="block px-[18px] py-4 no-underline" style={{ color: 'var(--w-text)' }}>
-                <div className="truncate text-[12px] font-medium" style={{ color: 'var(--w-muted)' }}>{t.label}</div>
-                <div className="mt-1 text-[24px] font-bold tracking-[-0.02em]" style={{ color: t.hot ? '#16A34A' : undefined }}>{t.value}</div>
+                <div className="text-[12.5px] font-medium leading-snug" style={{ color: 'var(--w-muted)' }}>{t.label}</div>
+                <div className="mt-1 text-[24px] font-bold tracking-[-0.02em]" style={{ color: t.hot ? 'var(--w-green-text)' : undefined }}>{t.value}</div>
               </Link>
             ) : (
               <div className="px-[18px] py-4"><Skeleton h={12} w="60%" /><div className="mt-2"><Skeleton h={22} w="40%" /></div></div>
@@ -79,13 +79,13 @@ export function DeskBlock() {
                 <Link key={w.id} href={w.link} className="flex min-h-11 items-center gap-3 py-2 no-underline" style={{ borderTop: '1px solid var(--w-border)', color: 'var(--w-text)' }}>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13.5px] font-semibold">{w.who}</span>
-                    <span className="block truncate text-[12px]" style={{ color: 'var(--w-muted)' }}>{w.why}</span>
+                    <span className="line-clamp-2 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>{w.why}</span>
                   </span>
                   <span className="shrink-0 text-[11.5px]" style={{ color: 'var(--w-muted)' }}>{relTime(w.at)}</span>
                 </Link>
               ))}
               {!all && desk.waiting.length > SHOWN && (
-                <button onClick={() => setAll(true)} className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold" style={{ color: '#16A34A' }}>
+                <button onClick={() => setAll(true)} className="mt-1 cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-semibold" style={{ color: 'var(--w-green-text)' }}>
                   Show all {desk.waiting.length}
                 </button>
               )}
@@ -102,7 +102,7 @@ export function DeskBlock() {
               <div key={s.key} className="flex items-center gap-3 py-1.5 text-[12.5px]">
                 <span className="w-32 shrink-0 truncate">{s.name}</span>
                 <span className="h-2 flex-1 overflow-hidden rounded-full" style={{ background: 'var(--w-canvas)' }}>
-                  <span className="block h-full rounded-full" style={{ width: `${(s.count / most) * 100}%`, background: '#16A34A' }} />
+                  <span className="block h-full rounded-full" style={{ width: `${(s.count / most) * 100}%`, background: 'var(--w-btn)' }} />
                 </span>
                 <b className="w-7 text-right">{num(s.count)}</b>
               </div>

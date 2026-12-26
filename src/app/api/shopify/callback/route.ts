@@ -109,7 +109,7 @@ async function handle(request: Request, siteUrl: string, fail: (reason: string) 
     .maybeSingle()
 
   if (owner && owner.user_id !== userId) {
-    return fail('That store is already connected to a different Wasify account')
+    return fail('That store is already connected to a different account')
   }
 
   const { error } = await db.from('shopify_config').upsert(

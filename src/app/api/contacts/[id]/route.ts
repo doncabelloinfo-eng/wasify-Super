@@ -1,5 +1,6 @@
 import { withAuth, jsonBody, notFound } from '@/lib/api'
 import { removeFilesOf } from '@/lib/whatsapp/media'
+import { leadForContact } from '@/lib/b2b/leads'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -10,8 +11,8 @@ type Params = { params: Promise<{ id: string }> }
 export async function GET(_request: Request, { params }: Params) {
   const { id } = await params
 
-  return withAuth(async ({ supabase }) => {
-    const [contactRes, tagsRes, notesRes, ordersRes, dealsRes, checkoutRes, consentRes, timelineRes] =
+  return withAuth(async ({ supabase, userId }) => {
+    const [contactRes, tagsRes, notesRes, ordersRes, dealsRes, checkoutRes, consentRes, timelineRes, lead] =
       await Promise.all([
         supabase.from('contacts').select('*').eq('id', id).maybeSingle(),
         supabase.from('contact_tags').select('tag_id, tags:tag_id (id, name, color)').eq('contact_id', id),
@@ -53,16 +54,24 @@ export async function GET(_request: Request, { params }: Params) {
           .eq('contact_id', id)
           .order('created_at', { ascending: false })
           .limit(12),
+        leadForContact(supabase, userId, id),
       ])
 
     if (!contactRes.data) notFound('Contact not found')
+    const { data: b2bOrders } = lead
+      ? await supabase.from('b2b_orders').select('id, order_number, shopify_order_id, total, currency, paid_at, cancelled_at, ordered_at')
+        .eq('lead_id', lead.id).order('ordered_at', { ascending: false }).limit(10)
+      : { data: [] }
 
     return {
       contact: contactRes.data,
       tags: (tagsRes.data ?? []).map((r: any) => r.tags).filter(Boolean),
       notes: notesRes.data ?? [],
       orders: ordersRes.data ?? [],
-      deals: (dealsRes.data ?? []).map((d: any) => ({
+      lead,
+      b2b_orders: b2bOrders ?? [],
+      // The lead's own card says nothing the business card does not.
+      deals: (dealsRes.data ?? []).filter((d: any) => d.id !== lead?.deal_id).map((d: any) => ({
         ...d,
         stage_name: d.pipeline_stages?.name ?? null,
       })),

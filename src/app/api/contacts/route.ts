@@ -8,6 +8,8 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const PAGE_SIZE = 50
+const MAX_PAGE = 500 // the export
+const AT_ONCE = 100 // ids that fit in one request address
 
 /** An arbitrary sort param would reach PostgREST as a column name and 400. */
 const SORTABLE = new Set([
@@ -20,6 +22,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url)
     const q = (url.searchParams.get('q') ?? '').trim()
     const page = Math.max(0, Number(url.searchParams.get('page') ?? 0))
+    const size = Math.min(MAX_PAGE, Math.max(1, Number(url.searchParams.get('size')) || PAGE_SIZE))
     const segmentId = url.searchParams.get('segment')
     const tagId = url.searchParams.get('tag')
     const sortParam = url.searchParams.get('sort') ?? 'created_at'
@@ -39,7 +42,8 @@ export async function GET(request: Request) {
       .from('contacts')
       .select(`*, ${embeds.join(', ')}`, { count: 'exact' })
       .order(sort, { ascending: dir })
-      .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1)
+      .order('id')
+      .range(page * size, page * size + size - 1)
 
     if (tagId) query = query.eq('tag_filter.tag_id', tagId)
     if (segmentId) query = query.eq('seg_filter.segment_id', segmentId)
@@ -54,16 +58,27 @@ export async function GET(request: Request) {
     const { data, error, count } = await query
     if (error) badRequest(error.message)
 
+    const ids = (data ?? []).map((c: any) => c.id as string)
+    const parts = Array.from({ length: Math.ceil(ids.length / AT_ONCE) }, (_, i) => ids.slice(i * AT_ONCE, (i + 1) * AT_ONCE))
+    const [shopify, ...found] = await Promise.all([
+      supabase.from('shopify_config').select('consumer_import_enabled').eq('user_id', userId).maybeSingle(),
+      ...parts.map((part) => supabase.from('b2b_leads').select('id, contact_id, business_name, segment, stage, created_at').in('contact_id', part).order('created_at')),
+    ])
+    // Newest last, so it wins when somebody filled in the form twice.
+    const leads = new Map(found.flatMap((r: any) => r.data ?? []).map((l: any) => [l.contact_id, l]))
+
     return {
+      shop: !!shopify.data && (shopify.data as any).consumer_import_enabled !== false,
       // The filter embeds did their job in the WHERE clause — they are not
       // part of the contact the page renders.
       contacts: (data ?? []).map(({ tag_filter, seg_filter, ...c }: any) => ({
         ...c,
+        lead: leads.get(c.id) ?? null,
         tags: (c.contact_tags ?? []).map((l: any) => l.tags).filter(Boolean),
       })),
       total: count ?? 0,
       page,
-      pageSize: PAGE_SIZE,
+      pageSize: size,
     }
   })
 }

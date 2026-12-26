@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { usePathname, useSearchParams } from 'next/navigation'
-import { Sidebar, NAV_ITEMS } from './Sidebar'
+import { Sidebar, NAV_FOLDS, NAV_ITEMS, isActive, useFolds, type NavItem } from './Sidebar'
 import { Topbar, type ShellNotification } from './Topbar'
+import { APP_NAME } from '@/lib/brand'
 import { supabaseBrowser } from '@/lib/supabase/client'
-import { IconDashboard, IconMail, IconMenu, IconStore, IconWhatsApp } from '@/components/icons'
+import { IconBell, IconChevronDown, IconChevronRight, IconDashboard, IconMail, IconMenu, IconStore, IconWhatsApp } from '@/components/icons'
 import { alertsOffQuietly, registerWorker } from '@/lib/push-client'
+import { clearUnsent } from '@/lib/unsent'
 import { countUnread, type Unread } from '@/lib/window'
 
 export type ShellContext = {
@@ -34,6 +36,7 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
   /** On a phone an open chat takes the whole screen. */
   const inChat = pathname === '/inbox' && !!params.get('c')
   const [notifs, setNotifs] = useState<ShellNotification[]>(ctx.notifications)
+  const folds = useFolds(pathname)
 
   // Collapse the rail on narrow desktop, exactly like the prototype.
   useEffect(() => {
@@ -116,10 +119,24 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
     }
   }, [])
 
-  const currentLabel = useMemo(
-    () => NAV_ITEMS.find((n) => pathname.startsWith(n.href))?.label ?? 'Wasify',
-    [pathname]
-  )
+  const currentLabel = useMemo(() => NAV_ITEMS.find((n) => isActive(pathname, n.href))?.label ?? APP_NAME, [pathname])
+
+  const sheetRow = ({ href, label, Icon }: NavItem) => {
+    const active = isActive(pathname, href)
+    return (
+      <Link
+        key={href}
+        href={href}
+        onClick={() => setMenuOpen(false)}
+        aria-current={active ? 'page' : undefined}
+        className="flex min-h-12 items-center gap-3 rounded-[10px] px-3 py-2.5 text-[15px] no-underline active:opacity-70"
+        style={{ background: active ? 'var(--w-greentint)' : 'transparent', color: active ? 'var(--w-green-text)' : 'var(--w-text)', fontWeight: active ? 700 : 500 }}
+      >
+        <span className="flex w-[22px] min-w-[22px]" style={{ color: active ? 'var(--w-green-text)' : 'var(--w-muted)' }}><Icon size={22} /></span>
+        <span className="flex-1">{label}</span>
+      </Link>
+    )
+  }
 
   return (
     <div
@@ -163,52 +180,8 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
                 boxShadow: '0 16px 40px rgba(16,24,40,.28)',
               }}
             >
-              <div
-                className="px-2.5 pt-1.5 pb-1 text-[10.5px] font-bold uppercase tracking-[.06em]"
-                style={{ color: 'var(--w-muted)' }}
-              >
-                Go to
-              </div>
-
-              {NAV_ITEMS.map(({ href, label, Icon, badgeKey }) => {
-                const active = pathname.startsWith(href)
-                const badge = badgeKey === 'unread' && unread > 0 ? (unread > 99 ? '99+' : String(unread)) : null
-                return (
-                  <Link
-                    key={href}
-                    href={href}
-                    onClick={() => setMenuOpen(false)}
-                    className="flex min-h-12 items-center gap-3 rounded-[10px] px-3 py-3 text-[15px] no-underline active:opacity-70"
-                    style={{
-                      background: active ? 'var(--w-greentint)' : 'transparent',
-                      color: active ? '#15803D' : 'var(--w-text)',
-                      fontWeight: active ? 700 : 500,
-                    }}
-                  >
-                    <span className="flex w-[22px] min-w-[22px]" style={{ color: active ? '#16A34A' : 'var(--w-muted)' }}>
-                      <Icon size={22} />
-                    </span>
-                    <span className="flex-1">{label}</span>
-                    {badge && (
-                      <span
-                        className="rounded-full px-2 py-0.5 text-[12px] font-bold text-white"
-                        style={{ background: '#22C55E' }}
-                      >
-                        {badge}
-                      </span>
-                    )}
-                  </Link>
-                )
-              })}
-
-              <Link
-                href="/settings?s=phone"
-                onClick={() => setMenuOpen(false)}
-                className="flex min-h-12 items-center px-3 text-[15px] font-medium no-underline"
-                style={{ color: '#16A34A' }}
-              >
-                Phone app and alerts ›
-              </Link>
+              {[...NAV_ITEMS.filter((n) => n.group === 'main' && !n.tab), ...NAV_ITEMS.filter((n) => n.group === 'end').reverse()].map(sheetRow)}
+              {sheetRow({ href: '/settings?s=phone', label: 'Phone app and alerts', Icon: IconBell, group: 'end' })}
 
               {/* Theme + sign-out live in the topbar on desktop, but those
                   buttons are cramped on a phone — surface them here too. */}
@@ -222,22 +195,36 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
                 </button>
                 <button
                   onClick={async () => {
+                    clearUnsent()
                     await alertsOffQuietly()
                     await supabaseBrowser().auth.signOut()
                     window.location.href = '/login'
                   }}
                   className="flex-1 cursor-pointer rounded-[10px] border px-3 py-2.5 text-[13.5px] font-medium"
-                  style={{ borderColor: 'var(--w-border)', background: 'transparent', color: '#EF4444' }}
+                  style={{ borderColor: 'var(--w-border)', background: 'transparent', color: 'var(--w-error-text)' }}
                 >
                   Sign out
                 </button>
               </div>
 
+              {NAV_FOLDS.map(([g, label]) => {
+                const open = folds.open.includes(g)
+                return (
+                  <div key={g}>
+                    <button onClick={() => folds.toggle(g)} aria-expanded={open} className="flex min-h-12 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-3 text-left text-[14px] font-semibold" style={{ color: 'var(--w-muted)' }}>
+                      <span className="flex-1">{label}</span>
+                      {open ? <IconChevronDown size={18} /> : <IconChevronRight size={18} />}
+                    </button>
+                    {open && NAV_ITEMS.filter((n) => n.group === g).map(sheetRow)}
+                  </div>
+                )
+              })}
+
               <div
                 className="px-3 pb-1 pt-3 text-[11.5px] leading-relaxed"
                 style={{ color: 'var(--w-muted)' }}
               >
-                <span className="flex items-center gap-[7px] font-semibold" style={{ color: ctx.whatsappConnected ? '#16A34A' : '#EF4444' }}>
+                <span className="flex items-center gap-[7px] font-semibold" style={{ color: ctx.whatsappConnected ? 'var(--w-green-text)' : 'var(--w-error-text)' }}>
                   <span
                     className="h-[7px] w-[7px] rounded-full"
                     style={{ background: ctx.whatsappConnected ? '#22C55E' : '#EF4444' }}
@@ -247,7 +234,7 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
                     : 'WhatsApp not connected'}
                 </span>
                 <span className="mt-1 block">
-                  Store: <b style={{ color: 'var(--w-text)' }}>{ctx.storeName || 'not connected'}</b>
+                  Store: <b style={{ color: 'var(--w-text)' }}>{ctx.storeName || ctx.storeDomain || 'not connected'}</b>
                 </span>
               </div>
             </div>
@@ -265,7 +252,7 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
             { href: '/inbox?ch=email', label: 'Email', Icon: IconMail, on: byEmail, count: counts.email },
             { href: '/leads', label: 'Leads', Icon: IconStore, on: pathname === '/leads', count: 0 },
           ].map(({ href, label, Icon, on, count }) => (
-            <Link key={href} href={href} aria-current={on ? 'page' : undefined} style={{ color: on ? '#16A34A' : 'var(--w-muted)' }}>
+            <Link key={href} href={href} aria-current={on ? 'page' : undefined} style={{ color: on ? 'var(--w-green-text)' : 'var(--w-muted)' }}>
               <span className="relative">
                 <Icon size={22} />
                 {count > 0 && <span className="w-tabcount">{count > 99 ? '99+' : count}</span>}
@@ -273,7 +260,7 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
               {label}
             </Link>
           ))}
-          <button onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen} style={{ color: menuOpen ? '#16A34A' : 'var(--w-muted)' }}>
+          <button onClick={() => setMenuOpen((v) => !v)} aria-expanded={menuOpen} style={{ color: menuOpen ? 'var(--w-green-text)' : 'var(--w-muted)' }}>
             <IconMenu size={22} />
             More
           </button>

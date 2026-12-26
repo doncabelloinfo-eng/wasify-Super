@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { isSuppressed, notify } from '@/lib/contacts'
 import { sendEmail } from '@/lib/email/store'
+import { previewText } from '@/lib/preview'
 import { replySubject } from '@/lib/email/text'
 import { mediaPath, MEDIA_BUCKET } from '@/lib/whatsapp/media-ref'
 import { sendWhatsApp } from '@/lib/whatsapp/send'
@@ -187,8 +188,9 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
     if (state.handoff) return handoff(state.handoff, usage)
     if (!result.ok) {
       return handoff({
-        reason: 'AI ka jawab check mein fail hua', error: result.error,
-        summary: `${who} ko jawab chahiye. AI ka jawab bhejne layak nahi tha: ${result.error}`,
+        // Why the check refused it stays in the log; a person needs to know what was asked.
+        reason: 'Jawab chahiye', error: result.error,
+        summary: `${who} ne likha: "${fresh.map((m: any) => previewText(m.content ?? '')).filter(Boolean).join(' / ').slice(0, 300)}"`,
         suggestedReply: result.text || null,
       }, usage)
     }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button, Card, CardTitle, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Table, TableSkeleton, Td, Th, Toggle, ToastProvider, money, num, relTime, useToast,
+  Table, TableSkeleton, Td, Th, Toggle, ToastProvider, money, num, relTime, useAsk, useToast,
 } from '@/components/ui'
 import { IconCatalog, IconPlus, IconRefresh, IconSearch, IconTrash } from '@/components/icons'
 import { formatPhone } from '@/lib/phone'
@@ -18,6 +18,7 @@ export default function CatalogPage() {
 
 function CatalogScreen() {
   const toast = useToast()
+  const ask = useAsk()
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
   const [q, setQ] = useState('')
@@ -76,9 +77,10 @@ function CatalogScreen() {
   }
 
   async function removeDiscount(id: string) {
-    if (!confirm('Delete this discount definition? Codes already issued keep working in Shopify.')) return
-    await fetch(`/api/discounts?id=${id}`, { method: 'DELETE' })
-    toast('Discount deleted')
+    if ((await ask({ title: 'Delete this discount?', body: 'Codes that were already given out keep working in Shopify.', yes: 'Delete', danger: true })) === null) return
+    const res = await fetch(`/api/discounts?id=${id}`, { method: 'DELETE' }).catch(() => null)
+    if (res?.ok) toast('Discount deleted')
+    else toast('Could not delete it. Try again.', 'red')
     load()
   }
 
@@ -105,10 +107,10 @@ function CatalogScreen() {
 
       {data && !connected && (
         <Card className="mb-4" style={{ background: 'var(--w-ambertint)', borderColor: '#FDE68A' }}>
-          <div className="text-[13px] font-semibold" style={{ color: '#92400E' }}>
+          <div className="text-[13px] font-semibold" style={{ color: 'var(--w-amber-text)' }}>
             Shopify is not connected
           </div>
-          <div className="mt-1 text-[12.5px]" style={{ color: '#92400E' }}>
+          <div className="mt-1 text-[12.5px]" style={{ color: 'var(--w-amber-text)' }}>
             Connect your store on the Integrations screen to sync products, orders and carts.{' '}
             <a href="/integrations">Go to Integrations →</a>
           </div>
@@ -122,7 +124,7 @@ function CatalogScreen() {
           {connected && (
             <Card padding={12} className="mb-3.5">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="flex items-center gap-2 text-[12.5px] font-semibold" style={{ color: '#16A34A' }}>
+                <span className="flex items-center gap-2 text-[12.5px] font-semibold" style={{ color: 'var(--w-green-text)' }}>
                   <span className="h-2 w-2 rounded-full" style={{ background: '#22C55E' }} />
                   Catalog synced · {num(data.productCount)} products
                 </span>
@@ -199,7 +201,7 @@ function CatalogScreen() {
                       </Td>
                       <Td style={{ color: 'var(--w-muted)' }}>{p.vendor || '—'}</Td>
                       <Td align="right">{p.price != null ? money(p.price, p.currency ?? 'EUR') : '—'}</Td>
-                      <Td align="right" style={{ color: (p.inventory_quantity ?? 0) <= 0 ? '#EF4444' : undefined }}>
+                      <Td align="right" style={{ color: (p.inventory_quantity ?? 0) <= 0 ? 'var(--w-error-text)' : undefined }}>
                         {p.inventory_quantity ?? '—'}
                       </Td>
                       <Td>
@@ -319,7 +321,7 @@ function CatalogScreen() {
             {missingScope && (
               <div
                 className="mx-5 mb-3 rounded-lg px-3 py-2 text-[12.5px]"
-                style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+                style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
               >
                 The <b>write_discounts</b> scope was not granted, so codes cannot be created. Reconnect the store
                 to approve it — widening scopes always needs the merchant to re-consent.{' '}
@@ -549,7 +551,7 @@ function DiscountModal({
       </div>
 
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button, Card, CardTitle, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, num, relTime, useToast,
+  Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, num, relTime, useAsk, useToast,
 } from '@/components/ui'
 import { IconPlus, IconSend, IconTrash } from '@/components/icons'
 import { contactLabel } from '@/lib/phone'
@@ -18,6 +18,7 @@ export default function ChatbotPage() {
 
 function ChatbotScreen() {
   const toast = useToast()
+  const ask = useAsk()
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
   const [ruleModal, setRuleModal] = useState<any>(null)
@@ -40,27 +41,31 @@ function ChatbotScreen() {
   }, [load])
 
   async function patchConfig(patch: any) {
+    const next = { ...config, ...patch }
+    const alone = (c: any) => c?.ai_enabled && c.ai_mode && c.ai_mode !== 'draft'
+    if (alone(next) && (!alone(config) || patch.ai_mode) && (await ask({
+      title: 'Let the AI answer by itself?',
+      body: `From now on it sends its WhatsApp answers to ${next.ai_mode === 'full' ? 'everybody who writes' : 'new leads, until their business is verified'}. You see them only after they were sent. In email it keeps writing drafts for you.`,
+      yes: 'Yes, let it answer', danger: true,
+    })) === null) return
     setData((d: any) => ({ ...d, config: { ...d.config, ...patch } }))
     const res = await fetch('/api/chatbot', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
-    })
-    if (!res.ok) {
-      toast((await res.json().catch(() => null))?.error ?? 'Could not save', 'red')
+    }).catch(() => null)
+    if (res?.ok) toast('Saved')
+    else {
+      toast((await res?.json().catch(() => null))?.error ?? 'Could not save. Try again.', 'red')
       load()
     }
   }
 
-  async function deleteRule(id: string) {
-    await fetch(`/api/chatbot/rules?id=${id}`, { method: 'DELETE' })
-    toast('Rule deleted')
-    load()
-  }
-
-  async function deleteFaq(id: string) {
-    await fetch(`/api/chatbot/faqs?id=${id}`, { method: 'DELETE' })
-    toast('FAQ deleted')
+  async function remove(kind: 'rules' | 'faqs', id: string, what: string) {
+    if ((await ask({ title: kind === 'rules' ? 'Delete this rule?' : 'Delete this answer?', body: what, yes: 'Delete', danger: true })) === null) return
+    const res = await fetch(`/api/chatbot/${kind}?id=${id}`, { method: 'DELETE' }).catch(() => null)
+    if (res?.ok) toast('Deleted')
+    else toast('Could not delete it. Try again.', 'red')
     load()
   }
 
@@ -90,13 +95,13 @@ function ChatbotScreen() {
                 checked={config?.rules_enabled ?? true}
                 onChange={(v) => patchConfig({ rules_enabled: v })}
                 label="Keyword auto-reply rules"
-                sub="Instant, deterministic replies"
+                sub="Fixed answers to words you choose"
               />
               <Toggle
                 checked={config?.faq_enabled ?? true}
                 onChange={(v) => patchConfig({ faq_enabled: v })}
                 label="FAQ knowledge base"
-                sub="Answers matched by word overlap"
+                sub="Answers to questions people often ask"
               />
               <Toggle
                 checked={config?.business_hours_only ?? false}
@@ -159,7 +164,7 @@ function ChatbotScreen() {
                               <span
                                 key={k}
                                 className="rounded px-1.5 py-px text-[11px] font-semibold"
-                                style={{ background: 'var(--w-greentint)', color: '#16A34A' }}
+                                style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
                               >
                                 {k}
                               </span>
@@ -178,8 +183,9 @@ function ChatbotScreen() {
                           <button
                             onClick={(e) => {
                               e.stopPropagation()
-                              deleteRule(r.id)
+                              remove('rules', r.id, (r.keywords ?? []).join(', '))
                             }}
+                            aria-label="Delete this rule"
                             className="cursor-pointer border-0 bg-transparent p-1"
                             style={{ color: 'var(--w-muted)' }}
                           >
@@ -202,7 +208,7 @@ function ChatbotScreen() {
             <div className="px-5 pb-1 pt-5">
               <CardTitle
                 title="FAQ knowledge base"
-                sub="Matched by word overlap — a confident match answers, an unsure one stays silent"
+                sub="Answers when a message clearly asks this, and stays silent when it is not sure"
                 right={
                   <Button size="sm" variant="primary" onClick={() => setFaqModal({})}>
                     <IconPlus size={12} /> Entry
@@ -246,8 +252,9 @@ function ChatbotScreen() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation()
-                            deleteFaq(f.id)
+                            remove('faqs', f.id, f.question)
                           }}
+                          aria-label="Delete this answer"
                           className="cursor-pointer border-0 bg-transparent p-1"
                           style={{ color: 'var(--w-muted)' }}
                         >
@@ -266,7 +273,7 @@ function ChatbotScreen() {
             <CardTitle
               title="AI agent"
               sub={`Reads the whole chat before every reply. Model: ${data.ai.model}`}
-              right={!data.ai.key ? <Pill tone="amber">Key missing</Pill> : config?.ai_enabled ? <Pill tone="green">On</Pill> : <Pill>Off</Pill>}
+              right={!data.ai.key ? <Pill tone="amber">Key missing</Pill> : !config?.ai_enabled ? <Pill>Off</Pill> : (config.ai_mode ?? 'draft') === 'draft' ? <Pill tone="green">Writes drafts</Pill> : <Pill tone="amber">Answers by itself</Pill>}
             />
             {!data.ai.key && (
               <div className="mb-3 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
@@ -311,7 +318,7 @@ function ChatbotScreen() {
                   className="mb-1.5 mt-4 text-[11px] font-bold uppercase tracking-[.05em]"
                   style={{ color: 'var(--w-muted)' }}
                 >
-                  Handoff log
+                  Handed over to a person
                 </div>
                 {data.handoffs.map((h: any) => (
                   <div key={h.id} className="py-1 text-[12.5px]">
@@ -384,7 +391,7 @@ function KeyTest() {
       <span className="ml-2.5 text-[12px]" style={{ color: 'var(--w-muted)' }}>
         Uses an invented salon. Nobody receives anything.
       </span>
-      {error && <div className="mt-2 text-[12.5px]" style={{ color: '#B91C1C' }}>{error}</div>}
+      {error && <div className="mt-2 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>{error}</div>}
       {results.map((r) => (
         <div key={r.name} className="mt-3 text-[12.5px]">
           <div className="flex items-center gap-2 font-semibold">
@@ -420,14 +427,14 @@ function Simulator() {
 
   return (
     <Card>
-      <CardTitle title="Try it" sub="Nothing is sent — this runs the same matchers as the live webhook" />
+      <CardTitle title="Try it" sub="Nothing is sent. You see what the bot would answer" />
 
       <div className="w-chat-canvas mb-3 rounded-xl p-3" style={{ minHeight: 150 }}>
         {text && (
           <div className="mb-2 flex justify-start">
             <div
               className="wbubin max-w-[85%] rounded-[10px] px-2.5 py-1.5 text-[13px]"
-              style={{ background: 'var(--w-bubble-in)', color: '#111827' }}
+              style={{ background: 'var(--w-bubble-in)', color: 'var(--w-bubble-text)' }}
             >
               {text}
             </div>
@@ -439,7 +446,7 @@ function Simulator() {
             <div className="flex justify-end">
               <div
                 className="wbubout max-w-[85%] rounded-[10px] px-2.5 py-1.5 text-[13px]"
-                style={{ background: 'var(--w-bubble-out)', color: '#111827' }}
+                style={{ background: 'var(--w-bubble-out)', color: 'var(--w-bubble-text)' }}
               >
                 {result.reply}
               </div>
@@ -577,7 +584,7 @@ function RuleModal({ rule, onClose, onSaved }: { rule: any; onClose: () => void;
         <Toggle checked={form.is_active} onChange={(v) => setForm({ ...form, is_active: v })} label="Active" />
       </div>
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}
@@ -656,7 +663,7 @@ function FaqModal({ faq, onClose, onSaved }: { faq: any; onClose: () => void; on
         hint="Improves matching for phrasings the question itself does not contain."
       />
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}

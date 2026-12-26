@@ -11,7 +11,7 @@ import { MAX_MEDIA_BYTES, mediaStoragePath } from '@/lib/whatsapp/media'
 import { MEDIA_BUCKET, toMediaRef } from '@/lib/whatsapp/media-ref'
 import { fetchReceived, fetchReceivedFiles, type ReceivedFile } from './resend'
 import { bumpEmail, suppressEmail } from './store'
-import { cleanEmail, displayName, htmlToText, isAutomatic, newPartOf, stopLine } from './text'
+import { cleanEmail, displayName, htmlToText, isAutomatic, newPartOf, stopLine, withoutTags } from './text'
 
 /** What Resend tells us: how our own mail is doing, and mail that came in. */
 
@@ -101,7 +101,7 @@ async function receiveEmail(db: any, userId: string, event: EmailEvent): Promise
   if (!mail.ok) throw new Error(`the email could not be read: ${mail.error}`)
   const headers = Object.fromEntries(Object.entries(mail.data.headers ?? {}).map(([k, v]) => [k.toLowerCase(), String(v ?? '')]))
   const auto = isAutomatic(headers, from)
-  const full = (mail.data.text?.trim() || htmlToText(mail.data.html ?? '')).slice(0, FULL_LIMIT)
+  const full = (withoutTags(mail.data.text ?? '').trim() || htmlToText(mail.data.html ?? '')).slice(0, FULL_LIMIT)
   const text = newPartOf(full)
   const name = displayName(headers.from) ?? displayName(d.from)
   const answered = [headers['in-reply-to'], headers.references].join(' ').match(/<[^<>\s]+>/g) ?? []

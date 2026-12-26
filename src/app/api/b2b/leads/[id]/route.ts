@@ -1,6 +1,7 @@
 import { withAuth, jsonBody, badRequest, notFound } from '@/lib/api'
 import { createServiceClient } from '@/lib/supabase/server'
-import { isStageKey, messageFor, messageVars, renderMessage, SEGMENT_LABEL, type Segment } from '@/lib/b2b/facts'
+import { getB2bConfig } from '@/lib/b2b/config'
+import { isStageKey, messageFor, messageVars, renderMessage, SEGMENT_LABEL, trackingLink, type Segment } from '@/lib/b2b/facts'
 import { spanishPostalCode } from '@/lib/b2b/form'
 import { runJob } from '@/lib/b2b/jobs'
 import { refreshZone, setSegment } from '@/lib/b2b/leads'
@@ -17,7 +18,8 @@ async function detail(supabase: any, id: string) {
   const { data: lead } = await supabase
     .from('b2b_leads').select('*, contacts:contact_id (id, name, phone, email, opt_in_status, chat_summary)').eq('id', id).maybeSingle()
   if (!lead) notFound('Lead not found')
-  const [jobs, conversation, media, orders, shop] = await Promise.all([
+  const [config, jobs, conversation, media, orders, shop] = await Promise.all([
+    getB2bConfig(supabase, lead.user_id),
     supabase.from('b2b_jobs').select('id, kind, status, run_after, last_error, updated_at').eq('lead_id', id).order('created_at'),
     lead.contact_id ? supabase.from('conversations').select('id').eq('contact_id', lead.contact_id).maybeSingle() : { data: null },
     lead.verification_media?.length
@@ -29,6 +31,7 @@ async function detail(supabase: any, id: string) {
   ])
   return {
     lead,
+    followups_enabled: config.followups_enabled,
     conversation_id: conversation.data?.id ?? null,
     media: media.data ?? [],
     orders: orders.data ?? [],
@@ -63,9 +66,9 @@ export async function PATCH(request: Request, { params }: Params) {
       patch.postal_code = cp
     }
     if ('tracking_url' in body) {
-      const url = String(body.tracking_url ?? '').trim()
-      if (url && !/^https:\/\/\S+$/.test(url)) badRequest('Paste the full tracking link, starting with https://')
-      patch.tracking_url = url || null
+      const url = trackingLink(body.tracking_url)
+      if (!url && String(body.tracking_url ?? '').trim()) badRequest('That is not a tracking link or a Correos number')
+      patch.tracking_url = url
     }
     if ('kit_products' in body) {
       if (!Array.isArray(body.kit_products)) badRequest('Kit products must be a list')
@@ -89,7 +92,7 @@ export async function PATCH(request: Request, { params }: Params) {
 export async function POST(request: Request, { params }: Params) {
   const { id } = await params
   return withAuth(async ({ supabase, userId }) => {
-    const body = await jsonBody<{ action: string; stage?: string; job_id?: string; tracking_url?: string }>(request)
+    const body = await jsonBody<{ action: string; stage?: string; job_id?: string; tracking_url?: string; silent?: boolean }>(request)
     const { data: lead } = await supabase.from('b2b_leads').select('*').eq('id', id).maybeSingle()
     if (!lead) notFound('Lead not found')
     // Queue and Shopify work run with the server's own access, scoped by
@@ -102,12 +105,18 @@ export async function POST(request: Request, { params }: Params) {
         if (!isStageKey(body.stage)) badRequest('Unknown stage')
         if (body.stage === 'kit_enviado') {
           if (!lead.verified_at) badRequest('Verify the business first — a kit never goes out before that')
-          const url = String(body.tracking_url ?? lead.tracking_url ?? '').trim()
-          if (!/^https:\/\/\S+$/.test(url)) badRequest('Paste the tracking link of the kit first')
+          const url = trackingLink(body.tracking_url ?? lead.tracking_url)
+          if (!url) badRequest('Paste the tracking link of the kit first')
           if (url !== lead.tracking_url) await db.from('b2b_leads').update({ tracking_url: url }).eq('id', id)
           lead.tracking_url = url
         }
-        await moveLead(db, userId, lead, body.stage as any)
+        await moveLead(db, userId, lead, body.stage as any, { silent: body.silent === true })
+        break
+      }
+      case 'cancel': {
+        const { data: stopped } = await db.from('b2b_jobs').update({ status: 'cancelled', last_error: 'cancelled by hand' })
+          .eq('id', body.job_id ?? '').eq('lead_id', id).in('status', ['held', 'pending', 'failed']).select('id')
+        if (!stopped?.length) badRequest('That message was already sent or cancelled')
         break
       }
       case 'send': {

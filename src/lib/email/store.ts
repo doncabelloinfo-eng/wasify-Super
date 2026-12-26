@@ -2,7 +2,7 @@ import { hmacHex, safeEqual } from '@/lib/crypto'
 import { getB2bConfig, secretOf } from '@/lib/b2b/config'
 import { siteUrl } from '@/lib/site-url'
 import { sendViaResend } from './resend'
-import { cleanEmail, replySubject, textToHtml } from './text'
+import { cleanEmail, replySubject, textToHtml, withoutTags } from './text'
 
 /** Sending email and keeping it in the same thread table as WhatsApp. */
 
@@ -127,7 +127,7 @@ async function threadHeaders(db: any, conversationId: string, subject: string): 
 /** The email side of a conversation. Never touches the WhatsApp columns. */
 export async function bumpEmail(db: any, conversationId: string, e: { text: string; at: string; inbound: boolean }) {
   const patch: Record<string, unknown> = {
-    email_last_text: e.text.replace(/\s+/g, ' ').trim().slice(0, 500),
+    email_last_text: withoutTags(e.text).replace(/\s+/g, ' ').trim().slice(0, 500),
     email_last_at: e.at,
   }
   if (e.inbound) {

@@ -9,7 +9,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url)
     let query = supabase
       .from('b2b_leads')
-      .select('id, contact_id, source, is_test, segment, business_name, postal_code, zone_status, stage, stage_at, verification, campaign_name, form_name, created_at, contacts:contact_id (name, phone, email)')
+      .select('id, contact_id, source, is_test, segment, business_name, postal_code, zone_status, stage, stage_at, verification, verified_at, closed_at, campaign_name, form_name, created_at, contacts:contact_id (name, phone, email)')
       .is('duplicate_of', null)
       .is('cleaned_at', null)
       .order('created_at', { ascending: false })

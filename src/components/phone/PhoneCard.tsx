@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
+import { APP_NAME } from '@/lib/brand'
 import { alertState } from '@/lib/push-client'
 
 const HIDDEN = 'wasify-phone-card'
@@ -16,7 +17,7 @@ export function PhoneCard() {
   return (
     <div data-r="mobileonly" className="mb-4 items-center gap-3 rounded-xl border px-3.5 py-3" style={{ background: 'var(--w-greentint)', borderColor: '#BBF7D0' }}>
       <div className="min-w-0 flex-1 text-[13px]">
-        <b>Wasify on this phone</b>
+        <b>{APP_NAME} on this phone</b>
         <div style={{ color: 'var(--w-muted)' }}>Install it and get an alert for every message.</div>
       </div>
       <Link href="/settings?s=phone" className="whitespace-nowrap text-[13px] font-semibold">Set up ›</Link>

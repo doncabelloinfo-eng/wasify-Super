@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import {
   Button, Card, CardTitle, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Table, TableSkeleton, Td, Th, ToastProvider, relTime, useToast,
+  Table, TableSkeleton, Td, Th, ToastProvider, relTime, useAsk, useToast,
 } from '@/components/ui'
 import { IconMeta, IconRefresh, IconShopify, IconTrash, IconWhatsApp } from '@/components/icons'
 import { formatPhone } from '@/lib/phone'
@@ -21,6 +21,7 @@ export default function IntegrationsPage() {
 
 function IntegrationsScreen() {
   const toast = useToast()
+  const ask = useAsk()
   const params = useSearchParams()
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
@@ -85,16 +86,18 @@ function IntegrationsScreen() {
   }
 
   async function disconnectShopify() {
-    if (!confirm('Disconnect Shopify? Mirrored orders and carts are kept.')) return
-    await fetch('/api/shopify/disconnect', { method: 'POST' })
-    toast('Shopify disconnected')
+    if ((await ask({ title: 'Disconnect Shopify?', body: 'New orders and customers no longer arrive here. What is already saved stays.', yes: 'Disconnect', danger: true })) === null) return
+    const res = await fetch('/api/shopify/disconnect', { method: 'POST' }).catch(() => null)
+    if (res?.ok) toast('Shopify disconnected')
+    else toast('Could not disconnect. Try again.', 'red')
     load()
   }
 
   async function revokeKey(id: string) {
-    if (!confirm('Revoke this key? Anything using it stops working immediately.')) return
-    await fetch(`/api/api-keys?id=${id}`, { method: 'DELETE' })
-    toast('Key revoked')
+    if ((await ask({ title: 'Switch this key off?', body: 'Everything that uses it stops working at once.', yes: 'Switch off', danger: true })) === null) return
+    const res = await fetch(`/api/api-keys?id=${id}`, { method: 'DELETE' }).catch(() => null)
+    if (res?.ok) toast('Key switched off')
+    else toast('Could not delete it. Try again.', 'red')
     load()
   }
 
@@ -115,7 +118,7 @@ function IntegrationsScreen() {
       {oauthError && (
         <div
           className="mb-4 rounded-[10px] border px-3 py-2.5 text-[12.5px] leading-relaxed"
-          style={{ background: 'var(--w-errortint)', borderColor: 'var(--w-error)', color: '#B91C1C' }}
+          style={{ background: 'var(--w-errortint)', borderColor: 'var(--w-error)', color: 'var(--w-error-text)' }}
         >
           <b>Shopify connection failed.</b> {oauthError}
         </div>
@@ -124,7 +127,7 @@ function IntegrationsScreen() {
       {data?.siteUrlError && (
         <div
           className="mb-4 rounded-[10px] border px-3 py-2.5 text-[12.5px] leading-relaxed"
-          style={{ background: 'var(--w-ambertint)', borderColor: 'var(--w-amber)', color: '#92400E' }}
+          style={{ background: 'var(--w-ambertint)', borderColor: 'var(--w-amber)', color: 'var(--w-amber-text)' }}
         >
           <b>Fix this before connecting Shopify.</b> {data.siteUrlError}
         </div>
@@ -142,7 +145,7 @@ function IntegrationsScreen() {
                 <div className="flex items-center gap-2.5">
                   <span
                     className="flex h-10 w-10 items-center justify-center rounded-[10px]"
-                    style={{ background: 'var(--w-greentint)', color: '#16A34A' }}
+                    style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
                   >
                     <IconWhatsApp size={22} />
                   </span>
@@ -169,7 +172,7 @@ function IntegrationsScreen() {
               {wa?.connection_error && (
                 <div
                   className="mt-3 rounded-lg px-2.5 py-2 text-[12px]"
-                  style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}
+                  style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
                 >
                   {wa.connection_error}
                 </div>
@@ -198,7 +201,7 @@ function IntegrationsScreen() {
                 <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--w-border)' }}>
                   {diagnostics.checks.map((c: any) => (
                     <div key={c.name} className="flex items-start gap-2 py-1 text-[12.5px]">
-                      <span style={{ color: c.ok ? '#16A34A' : '#EF4444' }}>{c.ok ? '✓' : '✕'}</span>
+                      <span style={{ color: c.ok ? 'var(--w-green-text)' : 'var(--w-error-text)' }}>{c.ok ? '✓' : '✕'}</span>
                       <span className="min-w-0">
                         <b>{c.name}</b> — <span style={{ color: 'var(--w-muted)' }}>{c.detail}</span>
                       </span>
@@ -214,7 +217,7 @@ function IntegrationsScreen() {
                 <div className="flex items-center gap-2.5">
                   <span
                     className="flex h-10 w-10 items-center justify-center rounded-[10px]"
-                    style={{ background: 'var(--w-greentint)', color: '#16A34A' }}
+                    style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
                   >
                     <IconShopify size={22} />
                   </span>
@@ -233,7 +236,7 @@ function IntegrationsScreen() {
               {sh?.connection_error && (
                 <div
                   className="mt-3 rounded-lg px-2.5 py-2 text-[12px]"
-                  style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}
+                  style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
                 >
                   {sh.connection_error}
                 </div>
@@ -614,7 +617,7 @@ function WhatsAppModal({
         {generated && (
           <div
             className="mt-1.5 rounded-lg px-2.5 py-2 text-[12px]"
-            style={{ background: 'var(--w-greentint)', color: '#15803D' }}
+            style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
           >
             Copy this into Meta now — <b style={{ fontFamily: "'JetBrains Mono', monospace" }}>{generated}</b>
           </div>
@@ -651,7 +654,7 @@ function WhatsAppModal({
       )}
 
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}
@@ -723,7 +726,7 @@ function RecoveryTestModal({ onClose }: { onClose: () => void }) {
     >
       <div
         className="mb-3 rounded-lg px-3 py-2 text-[12.5px] leading-relaxed"
-        style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+        style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
       >
         This sends a <b>real WhatsApp message to a real customer</b> — same template, cart link and
         discount the timer would use. It does not advance the sequence, so the customer still receives
@@ -731,7 +734,7 @@ function RecoveryTestModal({ onClose }: { onClose: () => void }) {
       </div>
 
       {error && (
-        <div className="mb-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mb-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}
@@ -772,17 +775,17 @@ function RecoveryTestModal({ onClose }: { onClose: () => void }) {
                       {c.remindersSent > 0 && ` · ${c.remindersSent} reminder(s) already sent`}
                     </span>
                     {c.blocked && (
-                      <span className="mt-0.5 block text-[11.5px]" style={{ color: '#B91C1C' }}>
+                      <span className="mt-0.5 block text-[11.5px]" style={{ color: 'var(--w-error-text)' }}>
                         {c.blocked}
                       </span>
                     )}
                     {!c.blocked && !c.hasCartLink && (
-                      <span className="mt-0.5 block text-[11.5px]" style={{ color: '#92400E' }}>
+                      <span className="mt-0.5 block text-[11.5px]" style={{ color: 'var(--w-amber-text)' }}>
                         No cart link on this checkout — the button will be sent without one.
                       </span>
                     )}
                     {c.lastError && (
-                      <span className="mt-0.5 block text-[11.5px]" style={{ color: '#B91C1C' }}>
+                      <span className="mt-0.5 block text-[11.5px]" style={{ color: 'var(--w-error-text)' }}>
                         Last error: {c.lastError}
                       </span>
                     )}
@@ -818,7 +821,7 @@ function RecoveryTestModal({ onClose }: { onClose: () => void }) {
               className="mt-3 rounded-lg px-3 py-2.5 text-[12.5px] leading-relaxed"
               style={{
                 background: result.ok ? 'var(--w-greentint)' : 'var(--w-errortint)',
-                color: result.ok ? '#15803D' : '#B91C1C',
+                color: result.ok ? 'var(--w-green-text)' : 'var(--w-error-text)',
               }}
             >
               {result.ok ? (
@@ -886,7 +889,7 @@ function ShopifyModal({ siteUrl, onClose }: { siteUrl: string; onClose: () => vo
       </div>
 
       <div className="mt-3 text-[12px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
-        Wasify requests read access to customers, orders, checkouts, fulfillments and products, plus write
+        The app asks for read access to customers, orders, checkouts, fulfillments and products, plus write
         access to orders (for COD tags) and discounts (for single-use recovery codes). Widening scopes later
         always requires you to re-approve.
       </div>
@@ -1270,7 +1273,7 @@ function FeatureModal({
 
           <div
             className="mt-3 rounded-lg px-3 py-2 text-[12px] leading-relaxed"
-            style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+            style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
           >
             The template needs <b>two body variables</b> ({'{{1}}'} name, {'{{2}}'} product) and a{' '}
             <b>Dynamic URL button</b> whose base matches this choice:
@@ -1318,7 +1321,7 @@ function FeatureModal({
 
           <div
             className="mt-3 rounded-lg px-3 py-2 text-[12px] leading-relaxed"
-            style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+            style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
           >
             The button&apos;s <b>base URL in the Meta template</b> must match this choice:
             <code
@@ -1503,7 +1506,7 @@ function FeatureModal({
                 <button
                   onClick={() => setSecondLang((p) => new Set(p).add(n))}
                   className="mt-1.5 cursor-pointer text-[12px] font-medium"
-                  style={{ color: '#16A34A', background: 'none', border: 0, padding: 0 }}
+                  style={{ color: 'var(--w-green-text)', background: 'none', border: 0, padding: 0 }}
                 >
                   + Add a Spanish version
                 </button>
@@ -1537,18 +1540,18 @@ function FeatureModal({
 
           <div
             className="mt-3 rounded-lg px-3 py-2 text-[11.5px] leading-relaxed"
-            style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+            style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
           >
             The template&apos;s URL button must be a <b>Dynamic URL</b> whose base is
             <code style={{ fontFamily: "'JetBrains Mono', monospace" }}> https://{config.store_domain}/{'{{1}}'}</code> —
-            Wasify sends only the path and query of the cart link as the value. The checkout is re-read
+            The app sends only the path and query of the cart link as the value. The checkout is re-read
             immediately before every send, so a customer who has already paid is never messaged.
           </div>
         </>
       )}
 
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}

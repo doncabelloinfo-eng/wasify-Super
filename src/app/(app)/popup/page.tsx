@@ -226,7 +226,7 @@ function PopupScreen() {
         </div>
       )}
 
-      <div className="grid gap-4" style={{ gridTemplateColumns: 'minmax(0, 1fr) 380px' }}>
+      <div data-r="grid" className="grid gap-4" style={{ gridTemplateColumns: 'minmax(0, 1fr) 380px' }}>
         {/* ---------------- left: settings ---------------- */}
         <div className="min-w-0">
           <Card className="mb-4">
@@ -239,7 +239,7 @@ function PopupScreen() {
             {form.popup_enabled && blockReason && (
               <div
                 className="mt-3 rounded-lg px-3 py-2 text-[12.5px] leading-relaxed"
-                style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+                style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
               >
                 <b>Not live yet:</b> {blockReason} This reason never reaches the storefront — visitors
                 simply see nothing.
@@ -248,7 +248,7 @@ function PopupScreen() {
             {form.popup_enabled && !blockReason && (
               <div
                 className="mt-3 rounded-lg px-3 py-2 text-[12.5px]"
-                style={{ background: 'var(--w-greentint)', color: '#15803D' }}
+                style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
               >
                 Live — visitors on matching pages will see the popup on their next page load.
               </div>
@@ -260,11 +260,11 @@ function PopupScreen() {
             <div className="grid gap-3">
               <Input label="Heading" value={form.popup_heading ?? ''} onChange={(e) => set('popup_heading', e.target.value)} />
               <Textarea label="Subheading" rows={2} value={form.popup_subheading ?? ''} onChange={(e) => set('popup_subheading', e.target.value)} />
-              <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+              <div data-r="grid" className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
                 <Input label="Button text" value={form.popup_button_text ?? ''} onChange={(e) => set('popup_button_text', e.target.value)} />
                 <Input label="Success message" value={form.popup_success_text ?? ''} onChange={(e) => set('popup_success_text', e.target.value)} />
               </div>
-              <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 200px' }}>
+              <div data-r="grid" className="grid gap-3" style={{ gridTemplateColumns: '1fr 200px' }}>
                 <Input
                   label="Success note"
                   value={form.popup_success_note ?? ''}
@@ -299,7 +299,7 @@ function PopupScreen() {
               title="Page targeting"
               sub="One rule per line, * is a wildcard. Exclude wins over include. Decided on the SERVER — the popup never flashes on an excluded page."
             />
-            <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <div data-r="grid" className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <Textarea
                 label="Show on (include)"
                 rows={4}
@@ -335,7 +335,7 @@ function PopupScreen() {
                     className="rounded-full border px-2 py-[3px] text-[11.5px] font-medium"
                     style={{
                       background: r.shown ? 'var(--w-greentint)' : 'var(--w-errortint)',
-                      color: r.shown ? '#15803D' : '#B91C1C',
+                      color: r.shown ? 'var(--w-green-text)' : 'var(--w-error-text)',
                       borderColor: r.shown ? '#BBF7D0' : '#FCA5A5',
                       fontFamily: "'JetBrains Mono', monospace",
                     }}
@@ -434,7 +434,7 @@ function PopupScreen() {
               title="Frequency, teaser & devices"
               sub="Logged-in customers never see the popup — it's a new-customer offer. After subscribing, it never shows again on that browser."
             />
-            <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <div data-r="grid" className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <Input
                 label="After dismiss, hide popup for (days)"
                 type="number"
@@ -464,7 +464,7 @@ function PopupScreen() {
                 sub="A small tab stays on the screen edge so the visitor can reopen the popup themselves. Frequency rules bind the popup, never the teaser."
               />
               {form.popup_teaser_enabled && (
-                <div className="mt-3 grid gap-3" style={{ gridTemplateColumns: '1fr 200px' }}>
+                <div data-r="grid" className="mt-3 grid gap-3" style={{ gridTemplateColumns: '1fr 200px' }}>
                   <Input
                     label="Teaser text"
                     value={form.popup_teaser_text ?? ''}
@@ -489,7 +489,7 @@ function PopupScreen() {
               title="Discount & delivery"
               sub="ONE code feeds everything at once: the success screen, the message body {{1}}, copy-code and link buttons all carry the same code."
             />
-            <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <div data-r="grid" className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <Select
                 label="Code type"
                 value={form.popup_code_mode ?? 'unique'}
@@ -514,7 +514,7 @@ function PopupScreen() {
                   label="Fixed discount code"
                   value={form.popup_fixed_code ?? ''}
                   onChange={(e) => set('popup_fixed_code', e.target.value)}
-                  hint="Wasify sends this exact code to every subscriber — create the code itself in Shopify → Discounts (Wasify does not create it in fixed mode)."
+                  hint="The app sends this exact code to every subscriber — create the code itself in Shopify → Discounts (the app does not create it in fixed mode)."
                 />
               </div>
             ) : (
@@ -560,7 +560,7 @@ function PopupScreen() {
                 style={{ borderColor: 'var(--w-border)', background: 'var(--w-card2)' }}
               >
                 <div className="mb-2 text-[12.5px] font-semibold">New discount</div>
-                <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                <div data-r="grid" className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
                   <Input
                     label="Label"
                     value={newDiscount.label}

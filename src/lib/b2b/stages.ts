@@ -1,5 +1,5 @@
 import { notify } from '@/lib/contacts'
-import { STAGES, PIPELINE_NAME, stageDef, stageIndex, type StageKey } from './facts'
+import { STAGES, PIPELINE_NAME, stageDef, stageIndex, stageMessages, type StageKey } from './facts'
 import { cancelJobs, enqueueJob } from './jobs'
 import { getB2bConfig } from './config'
 
@@ -55,8 +55,10 @@ export type MoveResult = { moved: boolean; from: StageKey; to: StageKey }
  * The one place a stage changes: the leads screen, a card dragged on the
  * pipeline board, the follow-up sequence and the agent all come through here,
  * so an event can never be sent from one door and forgotten at another.
+ *
+ * `silent`: a person chose to move it without the message of that stage.
  */
-export async function moveLead(db: any, userId: string, lead: any, to: StageKey): Promise<MoveResult> {
+export async function moveLead(db: any, userId: string, lead: any, to: StageKey, opts: { silent?: boolean } = {}): Promise<MoveResult> {
   const from = lead.stage as StageKey
   if (from === to) return { moved: false, from, to }
 
@@ -92,17 +94,14 @@ export async function moveLead(db: any, userId: string, lead: any, to: StageKey)
       .eq('user_id', userId)
   }
 
-  await afterMove(db, userId, lead, to)
+  await afterMove(db, userId, lead, to, !!opts.silent)
   return { moved: true, from, to }
 }
 
 const DAY = 86_400_000
 
-async function afterMove(db: any, userId: string, lead: any, to: StageKey) {
+async function afterMove(db: any, userId: string, lead: any, to: StageKey, silent: boolean) {
   const config = await getB2bConfig(db, userId)
-  const later = (days: number) => new Date(Date.now() + days * DAY)
-  const message = (kind: string, runAfter?: Date) =>
-    enqueueJob(db, lead, kind, { runAfter, held: !config.followups_enabled })
 
   if (config.capi_enabled && lead.meta_lead_id && !lead.is_test) await enqueueJob(db, lead, `CAPI:${to}`)
 
@@ -110,33 +109,24 @@ async function afterMove(db: any, userId: string, lead: any, to: StageKey) {
     await cancelJobs(db, lead.id, 'lead closed', { messagesOnly: true })
     return
   }
-  if (to !== 'nuevo' && to !== 'contactado') await cancelJobs(db, lead.id, `moved to ${to}`, { nudgesOnly: true })
+  if (to !== 'nuevo' && to !== 'contactado') await cancelJobs(db, lead.id, `moved to ${stageDef(to).name}`, { nudgesOnly: true })
 
   // Held or late messages must not announce what is already behind them.
   const past = ['kit_enviado', 'kit_recibido'].filter((s) => stageIndex(to) >= stageIndex(s as StageKey)).length
-  if (past) await cancelJobs(db, lead.id, `already at ${to}`, { kinds: ['M4', 'M5'].slice(0, past) })
+  if (past) await cancelJobs(db, lead.id, `already at ${stageDef(to).name}`, { kinds: ['M4', 'M5'].slice(0, past) })
 
-  const distributor = lead.segment === 'DIS'
-  if (to === 'verificado') {
-    if (config.shopify_sync_enabled) await enqueueJob(db, lead, 'SHOPIFY_CUSTOMER')
-    // A distributor gets a call before anything about a kit.
-    if (!distributor) await message('M4')
-  }
-  if (to === 'kit_enviado' && lead.tracking_url) await message('M5')
-  if (to === 'kit_recibido' && !distributor) {
-    await message('M6', later(3))
-    if (lead.account_active_at) await message('M9', later(7))
-    else if (!lead.shopify_company_id) await message('M7', later(7))
-    // M7 asks them to request an account, and this one already has a request:
-    // what is missing is our own yes.
-    else await notify(db, userId, 'warning', `${lead.business_name || 'A B2B lead'} has the kit. Approve their company in Shopify and they get the first-order offer.`, `/leads?id=${lead.id}`)
+  if (to === 'verificado' && config.shopify_sync_enabled) await enqueueJob(db, lead, 'SHOPIFY_CUSTOMER')
+  // They have the kit and asked for an account: what is missing is our own yes.
+  if (to === 'kit_recibido' && lead.segment !== 'DIS' && lead.shopify_company_id && !lead.account_active_at) {
+    await notify(db, userId, 'warning', `${lead.business_name || 'A B2B lead'} has the kit. Approve their company in Shopify and they get the first-order offer.`, `/leads?id=${lead.id}`)
   }
   if (to === 'cuenta') await cancelJobs(db, lead.id, 'account already open', { kinds: ['M7'] })
   if (to === 'primer_pedido' || to === 'activo') {
     await cancelJobs(db, lead.id, 'they already order', { kinds: ['M6', 'M7', 'M9'] })
   }
-  if (to === 'primer_pedido') {
-    if (!distributor) await message(lead.zone_status === 'taken' ? 'M8B' : 'M8')
+  if (silent) return
+  for (const m of stageMessages(lead, to)) {
+    await enqueueJob(db, lead, m.kind, { runAfter: m.days ? new Date(Date.now() + m.days * DAY) : undefined, held: !config.followups_enabled })
   }
 }
 

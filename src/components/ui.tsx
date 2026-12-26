@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { IconX } from '@/components/icons'
 
 /* ------------------------------------------------------------------ */
@@ -25,8 +25,8 @@ export function PageHeader({
   actions?: React.ReactNode
 }) {
   return (
-    <div className="mb-5 flex items-center justify-between gap-3">
-      <div className="min-w-0">
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-[55%] flex-1">
         <div
           className="text-[22px] font-bold tracking-[-0.02em]"
           style={{ fontFamily: "'Manrope', sans-serif" }}
@@ -34,12 +34,12 @@ export function PageHeader({
           {title}
         </div>
         {subtitle && (
-          <div className="mt-0.5 text-[13px]" style={{ color: 'var(--w-muted)' }}>
+          <div data-r="hide" className="mt-0.5 text-[13px]" style={{ color: 'var(--w-muted)' }}>
             {subtitle}
           </div>
         )}
       </div>
-      {actions && <div className="flex shrink-0 gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
   )
 }
@@ -110,7 +110,7 @@ export function Button({
   const font = size === 'sm' ? 12.5 : 13
 
   const variants: Record<string, React.CSSProperties> = {
-    primary: { background: '#16A34A', color: '#fff', border: 'none', fontWeight: 600 },
+    primary: { background: 'var(--w-btn)', color: '#fff', border: 'none', fontWeight: 600 },
     secondary: {
       background: 'var(--w-card)',
       color: 'var(--w-text)',
@@ -118,7 +118,7 @@ export function Button({
       fontWeight: 500,
     },
     ghost: { background: 'transparent', color: 'var(--w-muted)', border: 'none', fontWeight: 500 },
-    danger: { background: 'var(--w-errortint)', color: '#EF4444', border: '1px solid #FCA5A5', fontWeight: 600 },
+    danger: { background: 'var(--w-errortint)', color: 'var(--w-error-text)', border: '1px solid var(--w-error-text)', fontWeight: 600 },
   }
 
   const isOff = disabled || loading
@@ -168,7 +168,7 @@ export function Input({
         }}
       />
       {(hint || error) && (
-        <span className="mt-1 block text-[11.5px]" style={{ color: error ? '#EF4444' : 'var(--w-muted)' }}>
+        <span className="mt-1 block text-[11.5px]" style={{ color: error ? 'var(--w-error-text)' : 'var(--w-muted)' }}>
           {error || hint}
         </span>
       )}
@@ -257,7 +257,7 @@ export function Toggle({
         className="relative h-[22px] w-[38px] shrink-0 rounded-full border-0 transition-colors"
         // minHeight: phones give every button 36px, which made this a circle. The
         // whole label is the tap target anyway.
-        style={{ background: checked ? '#16A34A' : 'var(--w-border)', cursor: disabled ? 'not-allowed' : 'pointer', minHeight: 0 }}
+        style={{ background: checked ? 'var(--w-btn)' : 'var(--w-border)', cursor: disabled ? 'not-allowed' : 'pointer', minHeight: 0 }}
       >
         <span
           className="absolute top-[3px] h-4 w-4 rounded-full bg-white transition-[left]"
@@ -285,10 +285,10 @@ export function Toggle({
 export type PillTone = 'green' | 'amber' | 'red' | 'blue' | 'gray'
 
 const PILL: Record<PillTone, { bg: string; fg: string }> = {
-  green: { bg: 'var(--w-greentint)', fg: '#16A34A' },
-  amber: { bg: 'var(--w-ambertint)', fg: '#B45309' },
-  red: { bg: 'var(--w-errortint)', fg: '#DC2626' },
-  blue: { bg: 'var(--w-infotint)', fg: '#2563EB' },
+  green: { bg: 'var(--w-greentint)', fg: 'var(--w-green-text)' },
+  amber: { bg: 'var(--w-ambertint)', fg: 'var(--w-amber-text)' },
+  red: { bg: 'var(--w-errortint)', fg: 'var(--w-error-text)' },
+  blue: { bg: 'var(--w-infotint)', fg: 'var(--w-info-text)' },
   gray: { bg: 'var(--w-card2)', fg: 'var(--w-muted)' },
 }
 
@@ -364,10 +364,10 @@ export function ErrorState({ error, onRetry }: { error: string; onRetry?: () => 
       style={{ background: 'var(--w-errortint)', borderColor: '#FCA5A5' }}
     >
       <div className="min-w-0">
-        <div className="text-[13px] font-semibold" style={{ color: '#B91C1C' }}>
+        <div className="text-[13px] font-semibold" style={{ color: 'var(--w-error-text)' }}>
           Could not load this data
         </div>
-        <div className="truncate text-[12px]" style={{ color: '#B91C1C' }}>
+        <div className="truncate text-[12px]" style={{ color: 'var(--w-error-text)' }}>
           {error}
         </div>
       </div>
@@ -386,7 +386,7 @@ export function ErrorState({ error, onRetry }: { error: string; onRetry?: () => 
 
 export function Table({ children, minWidth }: { children: React.ReactNode; minWidth?: number }) {
   return (
-    <div data-r="scroll" className="w-full overflow-x-auto">
+    <div data-r="scroll" className="w-more w-full overflow-x-auto">
       <table className="w-full border-collapse text-[13px]" style={{ minWidth }}>
         {children}
       </table>
@@ -453,32 +453,67 @@ export function Modal({
   width = 520,
   children,
   footer,
+  small = false,
 }: {
   open: boolean
   onClose: () => void
   title: string
   width?: number
+  /** A question: stays a small window on a phone instead of filling it. */
+  small?: boolean
   children: React.ReactNode
   footer?: React.ReactNode
 }) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  close.current = onClose
+  const titleId = useId()
+
+  // The keyboard moves into the window, stays there, and goes back afterwards.
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    // A field with autoFocus already has it.
+    const inside = box.current?.contains(document.activeElement)
+    const before = inside ? null : (document.activeElement as HTMLElement | null)
+    if (!inside) box.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      // A question on top of this window answers its own keys.
+      const all = document.querySelectorAll('[role="dialog"][aria-modal="true"]')
+      if (all[all.length - 1] !== box.current) return
+      if (e.key === 'Escape') close.current()
+      if (e.key !== 'Tab') return
+      const stops = [...box.current!.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary')].filter((el) => el.offsetParent)
+      if (!stops.length) return
+      const at = document.activeElement
+      const [first, last] = [stops[0], stops[stops.length - 1]]
+      if (e.shiftKey ? at === first || at === box.current : at === last || !box.current!.contains(at)) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      }
+    }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      before?.focus?.()
+    }
+  }, [open])
 
   if (!open) return null
 
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-center justify-center p-4"
+      className={`${small ? '' : 'w-modal-back '}fixed inset-0 z-[200] flex items-center justify-center p-4`}
       style={{ background: 'rgba(15,23,42,.45)' }}
       onClick={onClose}
     >
       <div
+        ref={box}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-toast max-h-[90vh] w-full overflow-hidden rounded-2xl border"
+        className={`w-toast ${small ? '' : 'w-modal '}flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl border outline-none`}
         style={{
           maxWidth: width,
           background: 'var(--w-card)',
@@ -490,22 +525,22 @@ export function Modal({
           className="flex items-center justify-between px-5 py-3.5"
           style={{ borderBottom: '1px solid var(--w-border)' }}
         >
-          <div className="text-[15px] font-bold" style={{ fontFamily: "'Manrope', sans-serif" }}>
+          <div id={titleId} className="text-[15px] font-bold" style={{ fontFamily: "'Manrope', sans-serif" }}>
             {title}
           </div>
           <button
             onClick={onClose}
             aria-label="Close"
-            className="cursor-pointer rounded-md border-0 bg-transparent p-1"
+            className="w-icon-btn flex cursor-pointer items-center rounded-md border-0 bg-transparent p-1"
             style={{ color: 'var(--w-muted)' }}
           >
             <IconX size={17} />
           </button>
         </div>
-        <div className="max-h-[70vh] overflow-y-auto px-5 py-4">{children}</div>
+        <div className="w-modal-body max-h-[70vh] overflow-y-auto px-5 py-4">{children}</div>
         {footer && (
           <div
-            className="flex justify-end gap-2 px-5 py-3.5"
+            className="w-modal-foot flex flex-wrap justify-end gap-2 px-5 py-3.5"
             style={{ borderTop: '1px solid var(--w-border)', background: 'var(--w-card2)' }}
           >
             {footer}
@@ -516,12 +551,50 @@ export function Modal({
   )
 }
 
+export type Question = {
+  title: string
+  body?: React.ReactNode
+  /** The button that goes ahead. */
+  yes: string
+  danger?: boolean
+  /** Asks for a line of text; the answer is what was typed. */
+  field?: { label: string; value?: string }
+}
+const AskCtx = createContext<(q: Question) => Promise<string | null>>(async () => null)
+
+/** Asks before something that matters. Resolves to null for no, and to the text (or '') for yes. */
+export const useAsk = () => useContext(AskCtx)
+
+function AskWindow({ question, onAnswer }: { question: Question; onAnswer: (a: string | null) => void }) {
+  const [text, setText] = useState(question.field?.value ?? '')
+  const ready = !question.field || !!text.trim()
+  return (
+    <Modal
+      open small onClose={() => onAnswer(null)} title={question.title} width={440}
+      footer={
+        <>
+          <Button onClick={() => onAnswer(null)}>Cancel</Button>
+          <Button variant={question.danger ? 'danger' : 'primary'} disabled={!ready} onClick={() => onAnswer(text.trim())}>{question.yes}</Button>
+        </>
+      }
+    >
+      {question.body && <div className="text-[13.5px] leading-relaxed">{question.body}</div>}
+      {question.field && (
+        <form onSubmit={(e) => { e.preventDefault(); if (ready) onAnswer(text.trim()) }}>
+          <Input label={question.field.label} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
+        </form>
+      )}
+    </Modal>
+  )
+}
+
 /* ------------------------------------------------------------------ */
 /* Toasts                                                              */
 /* ------------------------------------------------------------------ */
 
-type Toast = { id: number; text: string; tone: PillTone }
-const ToastCtx = createContext<(text: string, tone?: PillTone) => void>(() => {})
+type ToastAction = { label: string; run: () => void }
+type Toast = { id: number; text: string; tone: PillTone; action?: ToastAction }
+const ToastCtx = createContext<(text: string, tone?: PillTone, action?: ToastAction) => void>(() => {})
 
 export function useToast() {
   return useContext(ToastCtx)
@@ -529,29 +602,47 @@ export function useToast() {
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<Toast[]>([])
+  const [asked, setAsked] = useState<{ question: Question; answer: (a: string | null) => void } | null>(null)
 
-  const push = useCallback((text: string, tone: PillTone = 'green') => {
+  const drop = useCallback((id: number) => setItems((prev) => prev.filter((t) => t.id !== id)), [])
+  const push = useCallback((text: string, tone: PillTone = 'green', action?: ToastAction) => {
     const id = Date.now() + Math.random()
-    setItems((prev) => [...prev, { id, text, tone }])
-    setTimeout(() => setItems((prev) => prev.filter((t) => t.id !== id)), 4000)
-  }, [])
+    // The same problem twice is one problem.
+    setItems((prev) => [...prev.filter((t) => t.text !== text), { id, text, tone, action }].slice(-4))
+    // A problem stays until it has been read.
+    if (tone !== 'red') setTimeout(() => drop(id), action ? 8000 : 4000)
+  }, [drop])
+  const ask = useCallback((question: Question) => new Promise<string | null>((resolve) => {
+    setAsked({ question, answer: (a) => { setAsked(null); resolve(a) } })
+  }), [])
 
   const value = useMemo(() => push, [push])
 
   return (
     <ToastCtx.Provider value={value}>
-      {children}
-      <div className="pointer-events-none fixed bottom-5 left-1/2 z-[300] flex -translate-x-1/2 flex-col gap-2">
+      <AskCtx.Provider value={ask}>{children}</AskCtx.Provider>
+      {asked && <AskWindow question={asked.question} onAnswer={asked.answer} />}
+      <div className="pointer-events-none fixed left-1/2 top-[66px] z-[300] flex w-max max-w-[calc(100vw-24px)] -translate-x-1/2 flex-col items-center gap-2">
         {items.map((t) => (
           <div
             key={t.id}
-            className="w-toast pointer-events-auto rounded-xl px-4 py-2.5 text-[13px] font-medium text-white"
+            role={t.tone === 'red' ? 'alert' : 'status'}
+            className="w-toast pointer-events-auto flex items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] font-medium text-white"
             style={{
-              background: t.tone === 'red' ? '#EF4444' : t.tone === 'amber' ? '#F59E0B' : '#111827',
+              background: t.tone === 'red' ? '#B91C1C' : t.tone === 'amber' ? '#92400E' : '#111827',
+              border: '1px solid rgba(255,255,255,.18)',
               boxShadow: '0 8px 24px rgba(16,24,40,.24)',
             }}
           >
-            {t.text}
+            <span className="min-w-0 flex-1">{t.text}</span>
+            {t.action && (
+              <button onClick={() => { t.action!.run(); drop(t.id) }} className="cursor-pointer whitespace-nowrap rounded-md border-0 px-2 py-1 text-[12.5px] font-bold text-white" style={{ background: 'rgba(255,255,255,.18)' }}>
+                {t.action.label}
+              </button>
+            )}
+            {t.tone === 'red' && (
+              <button onClick={() => drop(t.id)} aria-label="Close this message" className="w-icon-btn flex cursor-pointer items-center border-0 bg-transparent p-0.5 text-white"><IconX size={15} /></button>
+            )}
           </div>
         ))}
       </div>

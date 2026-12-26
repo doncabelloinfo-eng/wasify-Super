@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { AuthShell } from '@/components/AuthShell'
+import { APP_NAME } from '@/lib/brand'
 import { Button, Input } from '@/components/ui'
 
 function LoginForm() {
@@ -38,7 +39,7 @@ function LoginForm() {
   return (
     <AuthShell
       title="Welcome back"
-      subtitle="Sign in to your Wasify workspace"
+      subtitle={`Sign in to ${APP_NAME}`}
       footer={
         <>
           Don&apos;t have an account? <Link href="/signup">Create one</Link>
@@ -71,7 +72,7 @@ function LoginForm() {
         {error && (
           <div
             className="rounded-lg px-3 py-2 text-[12.5px]"
-            style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}
+            style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
           >
             {error}
           </div>

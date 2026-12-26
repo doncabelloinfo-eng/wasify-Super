@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button, Card, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Skeleton,
-  Table, Td, Th, Textarea, Toggle, ToastProvider, money, num, relTime, useToast,
+  Table, Td, Th, Textarea, Toggle, ToastProvider, money, num, relTime, useAsk, useToast,
 } from '@/components/ui'
 import { IconPlus, IconRefresh, IconSegments, IconTrash } from '@/components/icons'
 import { SegmentBuilder, emptyDefinition, useSegmentPreview, RfmPill } from '@/components/SegmentBuilder'
@@ -20,6 +20,7 @@ export default function SegmentsPage() {
 
 function SegmentsScreen() {
   const toast = useToast()
+  const ask = useAsk()
   const [segments, setSegments] = useState<Segment[] | null>(null)
   const [tags, setTags] = useState<Array<{ id: string; name: string }>>([])
   const [error, setError] = useState('')
@@ -46,9 +47,10 @@ function SegmentsScreen() {
   }, [load])
 
   async function remove(id: string) {
-    if (!confirm('Delete this segment? Contacts are not affected.')) return
-    await fetch(`/api/segments/${id}`, { method: 'DELETE' })
-    toast('Segment deleted')
+    if ((await ask({ title: 'Delete this segment?', body: 'The contacts in it stay.', yes: 'Delete', danger: true })) === null) return
+    const res = await fetch(`/api/segments/${id}`, { method: 'DELETE' }).catch(() => null)
+    if (res?.ok) toast('Segment deleted')
+    else toast('Could not delete it. Try again.', 'red')
     load()
   }
 
@@ -107,7 +109,7 @@ function SegmentsScreen() {
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color ?? '#16A34A' }} />
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color ?? 'var(--w-btn)' }} />
                     <span className="truncate text-[14.5px] font-semibold">{s.name}</span>
                   </div>
                   {s.description && (
@@ -145,7 +147,7 @@ function SegmentsScreen() {
       )}
 
       <Card className="mt-4">
-        <div className="text-[14.5px] font-semibold">RFM auto-segmentation</div>
+        <div className="text-[14.5px] font-semibold">Buyer groups, sorted by themselves</div>
         <div className="mt-1 text-[12.5px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
           Recency, Frequency and Monetary scores are recomputed for every customer each night by the daily
           cron, then bucketed into tiers you can filter on. Use the <b>RFM tier</b> field in any segment.
@@ -230,7 +232,7 @@ function SegmentEditor({
         </>
       }
     >
-      <div className="mb-3 grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+      <div data-r="grid" className="mb-3 grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
         <Input label="Name" value={name} onChange={(e) => setName(e.target.value)} placeholder="VIP Spain" />
         <div className="flex items-end pb-1">
           <Toggle
@@ -260,10 +262,10 @@ function SegmentEditor({
         style={{ background: 'var(--w-greentint)', borderColor: '#BBF7D0' }}
       >
         <div className="flex items-baseline gap-2">
-          <span className="text-[20px] font-bold" style={{ color: '#15803D' }}>
+          <span className="text-[20px] font-bold" style={{ color: 'var(--w-green-text)' }}>
             {loading ? '…' : num(count ?? 0)}
           </span>
-          <span className="text-[12.5px]" style={{ color: '#15803D' }}>
+          <span className="text-[12.5px]" style={{ color: 'var(--w-green-text)' }}>
             contacts match right now
           </span>
         </div>
@@ -274,13 +276,13 @@ function SegmentEditor({
               <span
                 key={c.id}
                 className="rounded-full px-2 py-[2px] text-[11px]"
-                style={{ background: '#fff', color: '#15803D' }}
+                style={{ background: 'var(--w-card)', color: 'var(--w-green-text)' }}
               >
                 {contactLabel(c)}
               </span>
             ))}
             {(count ?? 0) > 8 && (
-              <span className="text-[11px]" style={{ color: '#15803D' }}>
+              <span className="text-[11px]" style={{ color: 'var(--w-green-text)' }}>
                 +{num((count ?? 0) - 8)} more
               </span>
             )}
@@ -289,7 +291,7 @@ function SegmentEditor({
       </div>
 
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}

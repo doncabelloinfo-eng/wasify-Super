@@ -12,12 +12,13 @@ const EDITABLE = [
 
 export async function GET() {
   return withAuth(async ({ supabase, userId }) => {
-    const [settings, profile, agents, canned, suppression] = await Promise.all([
+    const [settings, profile, agents, canned, suppression, emailStops] = await Promise.all([
       supabase.from('settings').select('*').eq('user_id', userId).maybeSingle(),
       supabase.from('profiles').select('*').eq('id', userId).maybeSingle(),
       supabase.from('agents').select('*').order('is_self', { ascending: false }).order('name'),
       supabase.from('canned_replies').select('*').order('shortcut'),
-      supabase.from('suppression_list').select('*').order('created_at', { ascending: false }).limit(50),
+      supabase.from('suppression_list').select('*').order('created_at', { ascending: false }).limit(500),
+      supabase.from('email_suppressions').select('email, reason, created_at').order('created_at', { ascending: false }).limit(500),
     ])
 
     return {
@@ -26,6 +27,7 @@ export async function GET() {
       agents: agents.data ?? [],
       cannedReplies: canned.data ?? [],
       suppression: suppression.data ?? [],
+      emailStops: emailStops.data ?? [],
     }
   })
 }

@@ -11,7 +11,7 @@
   --w-card2: #f9fafb;
   --w-border: #e5e7eb;
   --w-text: #111827;
-  --w-muted: #6b7280;
+  --w-muted: #5f6773;
   --w-side: #0b1f16;
   --w-green: #16a34a;
   --w-accent: #22c55e;
@@ -25,6 +25,19 @@
   --w-chatbg: #efeae2;
   --w-bubble-in: #ffffff;
   --w-bubble-out: #dcf8c6;
+  --w-bubble-text: #111827;
+  --w-bubble-soft: #4b5563;
+  --w-note: #fef9c3;
+  --w-note-line: #fde047;
+  --w-note-text: #713f12;
+  /* White text sits on this one; the *-text tokens are for words on a card or tint. */
+  --w-btn: #15803d;
+  --w-green-text: #15803d;
+  --w-info-text: #1d4ed8;
+  --w-amber-text: #92400e;
+  --w-error-text: #b91c1c;
+  --w-skel-a: #e5e7eb;
+  --w-skel-b: #d1d5db;
   --w-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
 }
 
@@ -42,12 +55,18 @@ html[data-dark] {
   --w-chatbg: #0b141a;
   --w-bubble-in: #1f2c33;
   --w-bubble-out: #005c4b;
+  --w-bubble-text: #e9edef;
+  --w-bubble-soft: #b6c2c9;
+  --w-note: #3b3410;
+  --w-note-line: #7c6a14;
+  --w-note-text: #fde68a;
+  --w-green-text: #4ade80;
+  --w-info-text: #93c5fd;
+  --w-amber-text: #fcd34d;
+  --w-error-text: #fca5a5;
+  --w-skel-a: #334155;
+  --w-skel-b: #475569;
   --w-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-}
-
-html[data-dark] .wbubout,
-html[data-dark] .wbubin {
-  color: #e9edef;
 }
 
 /* Expose the tokens to Tailwind v4 utilities (bg-canvas, text-muted, …) */
@@ -92,11 +111,10 @@ body {
 }
 
 a {
-  color: #16a34a;
+  color: var(--w-green-text);
   text-decoration: none;
 }
 a:hover {
-  color: #15803d;
   text-decoration: underline;
 }
 
@@ -112,7 +130,27 @@ a:hover {
 input::placeholder,
 textarea::placeholder {
   color: var(--w-muted);
-  opacity: 0.7;
+  opacity: 0.85;
+}
+
+/* Where the keyboard is. Unlayered, so it also beats Tailwind's outline-none. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button:focus-visible,
+summary:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--w-green);
+  outline-offset: 1px;
+}
+/* The box around a bare field shows it instead of the field. */
+.w-field:focus-within {
+  outline: 2px solid var(--w-green);
+  outline-offset: 1px;
+}
+.w-field input:focus-visible,
+.w-field textarea:focus-visible {
+  outline: none;
 }
 
 input,
@@ -191,7 +229,7 @@ select {
   animation: wspin 0.7s linear infinite;
 }
 .w-skel {
-  background: linear-gradient(90deg, var(--w-card2) 0px, var(--w-border) 160px, var(--w-card2) 320px);
+  background: linear-gradient(90deg, var(--w-skel-a) 0px, var(--w-skel-b) 160px, var(--w-skel-a) 320px);
   background-size: 800px 100%;
   animation: wshimmer 1.2s linear infinite;
   border-radius: 6px;
@@ -204,6 +242,24 @@ select {
 }
 .w-dot-typing span:nth-child(3) {
   animation-delay: 0.3s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .w-skel,
+  .w-pulse,
+  .w-toast,
+  .w-sheet {
+    animation: none;
+  }
+}
+
+/* A table that runs on shows a shadow at the side where there is more. */
+.w-more {
+  background:
+    linear-gradient(to right, var(--w-card) 30%, transparent) left / 40px 100% no-repeat local,
+    linear-gradient(to left, var(--w-card) 30%, transparent) right / 40px 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, rgba(15, 23, 42, 0.22), transparent) left / 12px 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgba(15, 23, 42, 0.22), transparent) right / 12px 100% no-repeat scroll;
 }
 
 /* Chat canvas — WhatsApp-style tinted paper */
@@ -348,7 +404,31 @@ html[data-dark] .w-chat-canvas {
   button,
   [role='switch'],
   select {
-    min-height: 36px;
+    min-height: 44px;
+  }
+  .w-icon-btn {
+    min-width: 44px;
+    justify-content: center;
+  }
+
+  /* A window covers the whole phone: its title and buttons stay in reach. */
+  .w-modal-back {
+    padding: 0 !important;
+    align-items: stretch !important;
+  }
+  .w-modal {
+    max-width: none !important;
+    max-height: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
+  .w-modal-body {
+    max-height: none !important;
+    flex: 1;
+    min-height: 0;
+  }
+  .w-modal-foot {
+    padding-bottom: max(14px, env(safe-area-inset-bottom)) !important;
   }
 
   /* iOS zooms the page when a focused input is under 16px. */
@@ -392,7 +472,7 @@ html[data-dark] .w-chat-canvas {
     min-width: 17px;
     padding: 1px 4px;
     border-radius: 999px;
-    background: #16a34a;
+    background: var(--w-btn);
     color: #fff;
     font-size: 10px;
     text-align: center;

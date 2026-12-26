@@ -1,13 +1,18 @@
 'use client'
 
+import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button, Card, CardTitle, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, relTime, useToast,
+  Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, relTime, useAsk, useToast,
 } from '@/components/ui'
 import { IconPlus, IconTrash } from '@/components/icons'
 import { PhoneApp } from '@/components/phone/PhoneApp'
 import { formatPhone } from '@/lib/phone'
+
+const EMAIL_WHY: Record<string, string> = {
+  stop: 'Asked us to stop', unsubscribe: 'Unsubscribed', bounce: 'The address does not work', complaint: 'Marked our email as spam',
+}
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
@@ -17,7 +22,14 @@ const TIMEZONES = [
   'Asia/Dubai', 'Asia/Karachi', 'Asia/Kolkata', 'UTC',
 ]
 
-const SECTIONS = ['Business profile', 'Phone app', 'Business hours', 'Team', 'Canned replies', 'Suppression list', 'Danger zone'] as const
+const SECTIONS = ['Business profile', 'Phone app', 'Business hours', 'Team', 'Quick replies', 'People who said stop', 'Danger zone'] as const
+/** /settings?s=quick opens that part. */
+const LINK: Record<string, (typeof SECTIONS)[number]> = { phone: 'Phone app', quick: 'Quick replies', stop: 'People who said stop' }
+/** The parts with fields that wait for the Save button. Everywhere else a change is saved at once. */
+const WITH_SAVE = ['Business profile', 'Business hours']
+
+/** Always 24 hours, whatever the language of the browser. */
+const TIMES = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`)
 
 export default function SettingsPage() {
   return (
@@ -29,11 +41,15 @@ export default function SettingsPage() {
 
 function SettingsScreen() {
   const toast = useToast()
+  const ask = useAsk()
+  const link = useSearchParams().get('s')
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
   const [section, setSection] = useState<(typeof SECTIONS)[number]>('Business profile')
   const [wipeOpen, setWipeOpen] = useState(false)
-  const [form, setForm] = useState<any>({})
+  const [form, setForm] = useState<any>(null)
+  /** The form as it was last saved. */
+  const [saved, setSaved] = useState<any>({})
   const [saving, setSaving] = useState(false)
   const [agentModal, setAgentModal] = useState(false)
   const [cannedModal, setCannedModal] = useState<any>(null)
@@ -45,7 +61,10 @@ function SettingsScreen() {
       const json = await res.json()
       if (!res.ok) throw new Error(json.error)
       setData(json)
-      setForm({ ...json.settings, full_name: json.profile?.full_name ?? '' })
+      const stored = { ...json.settings, full_name: json.profile?.full_name ?? '' }
+      setSaved(stored)
+      // Loading the lists again must not take away what is being typed.
+      setForm((f: any) => f ?? stored)
     } catch (e: any) {
       setError(e.message)
     }
@@ -53,8 +72,20 @@ function SettingsScreen() {
 
   useEffect(() => {
     load()
-    if (new URLSearchParams(window.location.search).get('s') === 'phone') setSection('Phone app')
   }, [load])
+  useEffect(() => {
+    if (link && LINK[link]) setSection(LINK[link])
+  }, [link])
+
+  const changed: any = Object.fromEntries(Object.entries(form ?? {}).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(saved[k])))
+  const dirty = Object.keys(changed).length > 0
+
+  async function remove(url: string, done: string) {
+    const res = await fetch(url, { method: 'DELETE' }).catch(() => null)
+    if (res?.ok) toast(done)
+    else toast('Could not delete it. Try again.', 'red')
+    load()
+  }
 
   const set = (k: string, v: any) => setForm((f: any) => ({ ...f, [k]: v }))
 
@@ -64,17 +95,19 @@ function SettingsScreen() {
       const res = await fetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(changed),
       })
       const json = await res.json()
       toast(res.ok ? 'Settings saved' : json.error, res.ok ? 'green' : 'red')
-      if (res.ok) load()
+      if (res.ok) setSaved(form)
+    } catch {
+      toast('Not saved: no connection. Try again.', 'red')
     } finally {
       setSaving(false)
     }
   }
 
-  const hours: any[] = form.business_hours?.length
+  const hours: any[] = form?.business_hours?.length
     ? form.business_hours
     : DAYS.map((_, i) => ({ day: i, open: '09:00', close: '18:00', closed: i === 0 || i === 6 }))
 
@@ -83,11 +116,14 @@ function SettingsScreen() {
       <PageHeader
         title="Settings"
         subtitle="Business profile, hours, team and safety lists"
-        actions={
-          <Button variant="primary" loading={saving} onClick={save} disabled={!data}>
-            Save changes
-          </Button>
-        }
+        actions={(dirty || WITH_SAVE.includes(section)) && (
+          <>
+            {dirty && <span className="self-center"><Pill tone="amber">Not saved yet</Pill></span>}
+            <Button variant="primary" loading={saving} onClick={save} disabled={!dirty}>
+              Save changes
+            </Button>
+          </>
+        )}
       />
 
       {error && (
@@ -101,11 +137,12 @@ function SettingsScreen() {
           <button
             key={s}
             onClick={() => setSection(s)}
+            aria-pressed={section === s}
             className="cursor-pointer rounded-full border px-3 py-1 text-[12.5px] font-medium"
             style={{
-              background: section === s ? '#16A34A' : 'var(--w-card)',
+              background: section === s ? 'var(--w-btn)' : 'var(--w-card)',
               color: section === s ? '#fff' : 'var(--w-muted)',
-              borderColor: section === s ? '#16A34A' : 'var(--w-border)',
+              borderColor: section === s ? 'var(--w-btn)' : 'var(--w-border)',
             }}
           >
             {s}
@@ -115,7 +152,7 @@ function SettingsScreen() {
 
       {section === 'Phone app' ? (
         <PhoneApp />
-      ) : !data ? (
+      ) : !data || !form ? (
         <TableSkeleton rows={6} cols={3} />
       ) : (
         <>
@@ -123,7 +160,7 @@ function SettingsScreen() {
             <>
               <Card className="mb-4">
                 <CardTitle title="Business profile" sub="Shown to customers in WhatsApp" />
-                <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                <div data-r="grid" className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
                   <Input label="Your name" value={form.full_name ?? ''} onChange={(e) => set('full_name', e.target.value)} />
                   <Input
                     label="Business name"
@@ -134,7 +171,7 @@ function SettingsScreen() {
                     label="Category"
                     value={form.business_category ?? ''}
                     onChange={(e) => set('business_category', e.target.value)}
-                    placeholder="Fashion & apparel"
+                    placeholder="Hair cosmetics"
                   />
                   <Select label="Timezone" value={form.timezone ?? 'Europe/Madrid'} onChange={(e) => set('timezone', e.target.value)}>
                     {TIMEZONES.map((t) => (
@@ -235,21 +272,9 @@ function SettingsScreen() {
                     <Toggle checked={!row.closed} onChange={(v) => update({ closed: !v })} />
                     {!row.closed && (
                       <>
-                        <input
-                          type="time"
-                          value={row.open}
-                          onChange={(e) => update({ open: e.target.value })}
-                          className="rounded-lg border px-2 py-1 text-[12.5px]"
-                          style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
-                        />
+                        <Time label={`${day}, open from`} value={row.open} onChange={(open) => update({ open })} />
                         <span style={{ color: 'var(--w-muted)' }}>to</span>
-                        <input
-                          type="time"
-                          value={row.close}
-                          onChange={(e) => update({ close: e.target.value })}
-                          className="rounded-lg border px-2 py-1 text-[12.5px]"
-                          style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
-                        />
+                        <Time label={`${day}, open until`} value={row.close} onChange={(close) => update({ close })} />
                       </>
                     )}
                     {row.closed && (
@@ -279,7 +304,7 @@ function SettingsScreen() {
 
               <div
                 className="mx-5 mb-3 rounded-lg px-3 py-2 text-[12px] leading-relaxed"
-                style={{ background: 'var(--w-infotint)', color: '#1D4ED8' }}
+                style={{ background: 'var(--w-infotint)', color: 'var(--w-info-text)' }}
               >
                 Agents are assignment labels in this release — they route work and appear in reports, but they do
                 not have their own logins yet. Separate seats with roles and permissions are the next step.
@@ -318,11 +343,10 @@ function SettingsScreen() {
                           <Button
                             size="sm"
                             variant="ghost"
+                            aria-label={`Remove ${a.name}`}
                             onClick={async () => {
-                              if (!confirm(`Remove ${a.name}? Their conversations become unassigned.`)) return
-                              await fetch(`/api/agents?id=${a.id}`, { method: 'DELETE' })
-                              toast('Agent removed')
-                              load()
+                              if ((await ask({ title: `Remove ${a.name}?`, body: 'Their conversations become unassigned.', yes: 'Remove', danger: true })) === null) return
+                              remove(`/api/agents?id=${a.id}`, 'Agent removed')
                             }}
                           >
                             <IconTrash size={13} />
@@ -336,12 +360,12 @@ function SettingsScreen() {
             </Card>
           )}
 
-          {section === 'Canned replies' && (
+          {section === 'Quick replies' && (
             <Card padding={0}>
               <div className="px-5 pb-1 pt-5">
                 <CardTitle
-                  title="Canned replies"
-                  sub='Type "/" in the composer to insert one'
+                  title="Quick replies"
+                  sub='Type "/" in the message box to use one'
                   right={
                     <Button size="sm" variant="primary" onClick={() => setCannedModal({})}>
                       <IconPlus size={12} /> Add reply
@@ -359,17 +383,30 @@ function SettingsScreen() {
                     <tr>
                       <Th>Shortcut</Th>
                       <Th>Message</Th>
-                      <Th align="right">Used</Th>
+                      <Th />
                     </tr>
                   </thead>
                   <tbody>
                     {data.cannedReplies.map((c: any) => (
                       <tr key={c.id} className="cursor-pointer" onClick={() => setCannedModal(c)}>
-                        <Td style={{ fontFamily: "'JetBrains Mono', monospace", color: '#16A34A', fontWeight: 600 }}>
+                        <Td style={{ fontFamily: "'JetBrains Mono', monospace", color: 'var(--w-green-text)', fontWeight: 600 }}>
                           /{c.shortcut}
                         </Td>
                         <Td style={{ color: 'var(--w-muted)' }}>{c.body}</Td>
-                        <Td align="right">{c.usage_count}</Td>
+                        <Td align="right">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Delete /${c.shortcut}`}
+                            onClick={async (e) => {
+                              e.stopPropagation()
+                              if ((await ask({ title: `Delete /${c.shortcut}?`, body: c.body, yes: 'Delete', danger: true })) === null) return
+                              remove(`/api/canned-replies?id=${c.id}`, 'Quick reply deleted')
+                            }}
+                          >
+                            <IconTrash size={13} />
+                          </Button>
+                        </Td>
                       </tr>
                     ))}
                   </tbody>
@@ -378,18 +415,18 @@ function SettingsScreen() {
             </Card>
           )}
 
-          {section === 'Suppression list' && (
+          {section === 'People who said stop' && (
             <Card padding={0}>
               <div className="px-5 pb-1 pt-5">
                 <CardTitle
-                  title="Suppression list"
-                  sub="These numbers never receive marketing, regardless of segment or campaign"
+                  title="People who said stop"
+                  sub="They get no automatic message, no broadcast and no answer from the AI"
                 />
               </div>
               {data.suppression.some((s: any) => s.re_opted_in_at) && (
                 <div
                   className="mx-5 mb-3 rounded-lg px-3 py-2 text-[12.5px] leading-relaxed"
-                  style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+                  style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
                 >
                   <b>
                     {data.suppression.filter((s: any) => s.re_opted_in_at).length} re-consented after
@@ -400,7 +437,7 @@ function SettingsScreen() {
                   what sinks the WhatsApp quality rating — review before clearing.
                 </div>
               )}
-              {data.suppression.length === 0 ? (
+              {data.suppression.length + data.emailStops.length === 0 ? (
                 <div className="px-5 pb-5 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
                   Empty. Anyone who sends STOP, BAJA, PARAR or UNSUBSCRIBE lands here automatically.
                 </div>
@@ -408,14 +445,37 @@ function SettingsScreen() {
                 <Table>
                   <thead>
                     <tr>
-                      <Th>Phone</Th>
-                      <Th>Reason</Th>
-                      <Th>Keyword</Th>
-                      <Th align="right">Added</Th>
+                      <Th>Phone or email</Th>
+                      <Th>Why</Th>
+                      <Th align="right">Since</Th>
                       <Th />
                     </tr>
                   </thead>
                   <tbody>
+                    {data.emailStops.map((s: any) => (
+                      <tr key={s.email}>
+                        <Td>{s.email}</Td>
+                        <Td>{EMAIL_WHY[s.reason] ?? s.reason}</Td>
+                        <Td align="right" style={{ color: 'var(--w-muted)' }}>{relTime(s.created_at)}</Td>
+                        <Td align="right">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`Take ${s.email} off the list`}
+                            onClick={async () => {
+                              if ((await ask({
+                                title: `Take ${s.email} off the list?`,
+                                body: s.reason === 'bounce' ? 'Do this only if you know the address works now.' : 'Do this only if they told you that they want your messages again.',
+                                yes: 'Take off the list', danger: true,
+                              })) === null) return
+                              remove(`/api/suppression?email=${encodeURIComponent(s.email)}`, 'Taken off the list')
+                            }}
+                          >
+                            <IconTrash size={13} />
+                          </Button>
+                        </Td>
+                      </tr>
+                    ))}
                     {data.suppression.map((s: any) => (
                       <tr key={s.id}>
                         <Td style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12 }}>
@@ -423,14 +483,13 @@ function SettingsScreen() {
                           {s.re_opted_in_at && (
                             <span
                               className="ml-2 rounded-full px-2 py-[2px] text-[10.5px] font-semibold"
-                              style={{ background: 'var(--w-ambertint)', color: '#B45309' }}
+                              style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
                             >
                               Re-consented {relTime(s.re_opted_in_at)}
                             </span>
                           )}
                         </Td>
-                        <Td>{s.reason}</Td>
-                        <Td style={{ color: 'var(--w-muted)' }}>{s.keyword || '—'}</Td>
+                        <Td>{s.keyword ? `Wrote “${s.keyword}”` : s.reason === 'manual' ? 'Added by the team' : s.reason}</Td>
                         <Td align="right" style={{ color: 'var(--w-muted)' }}>
                           {relTime(s.created_at)}
                         </Td>
@@ -438,12 +497,14 @@ function SettingsScreen() {
                           <Button
                             size="sm"
                             variant="ghost"
+                            aria-label={`Take ${formatPhone(s.phone)} off the list`}
                             onClick={async () => {
-                              if (!confirm('Remove from the suppression list? Only do this with explicit consent.'))
-                                return
-                              await fetch(`/api/suppression?id=${s.id}`, { method: 'DELETE' })
-                              toast('Removed from suppression list')
-                              load()
+                              if ((await ask({
+                                title: `Take ${formatPhone(s.phone)} off the list?`,
+                                body: 'Do this only if they told you that they want your messages again.',
+                                yes: 'Take off the list', danger: true,
+                              })) === null) return
+                              remove(`/api/suppression?id=${s.id}`, 'Taken off the list')
                             }}
                           >
                             <IconTrash size={13} />
@@ -471,7 +532,7 @@ function SettingsScreen() {
               <div className="mb-4 rounded-lg px-3 py-2 text-[12.5px] leading-relaxed" style={{ background: 'var(--w-card2)' }}>
                 <b>Kept:</b> Shopify data (orders, products, checkouts), flows, automations, AI
                 chatbot rules, segment and custom-field definitions, your credentials and settings —
-                and the <b>suppression list</b>: people who said STOP stay suppressed, consent does
+                and the list of <b>people who said stop</b>: they stay on it, consent does
                 not reset with a new number.
               </div>
               <Button variant="danger" onClick={() => setWipeOpen(true)}>
@@ -511,11 +572,25 @@ function SettingsScreen() {
           onSaved={() => {
             setCannedModal(null)
             load()
-            toast('Canned reply saved')
+            toast('Quick reply saved')
           }}
         />
       )}
     </Page>
+  )
+}
+
+function Time({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="cursor-pointer rounded-lg border px-2 py-1 text-[13px]"
+      style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)', color: 'var(--w-text)' }}
+    >
+      {[...new Set([...TIMES, value])].sort().map((t) => <option key={t}>{t}</option>)}
+    </select>
   )
 }
 
@@ -573,14 +648,14 @@ function WipeModal({ onClose, onDone }: { onClose: () => void; onDone: (summary:
     >
       <div
         className="mb-3 rounded-lg px-3 py-2 text-[12.5px] leading-relaxed"
-        style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}
+        style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
       >
         <b>This cannot be undone.</b> Contacts, the whole inbox, tags, templates, broadcasts and
         their reports, import history, COD confirmations and recovery tracking — all gone.
       </div>
       <div className="mb-3 text-[12.5px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
         Shopify data, flows, automations, chatbot rules, segment definitions, your settings and the
-        suppression list are kept.
+        list of people who said stop are kept.
       </div>
 
       <label className="mb-3 flex items-start gap-3">
@@ -606,7 +681,7 @@ function WipeModal({ onClose, onDone }: { onClose: () => void; onDone: (summary:
       {error && (
         <div
           className="mt-3 rounded-lg px-3 py-2 text-[12.5px]"
-          style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}
+          style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
         >
           {error}
         </div>
@@ -657,7 +732,7 @@ function AgentModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         </>
       }
     >
-      <div className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
+      <div data-r="grid" className="grid gap-3" style={{ gridTemplateColumns: '1fr 1fr' }}>
         <Input label="Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <Input label="Email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
         <Select label="Role" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
@@ -673,7 +748,7 @@ function AgentModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
         />
       </div>
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}
@@ -693,7 +768,7 @@ function CannedModal({ reply, onClose, onSaved }: { reply: any; onClose: () => v
       const res = await fetch('/api/canned-replies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, id: reply.id }),
       })
       const json = await res.json()
       if (!res.ok) {
@@ -701,6 +776,8 @@ function CannedModal({ reply, onClose, onSaved }: { reply: any; onClose: () => v
         return
       }
       onSaved()
+    } catch {
+      setError('Not saved: no connection. Try again.')
     } finally {
       setBusy(false)
     }
@@ -710,7 +787,7 @@ function CannedModal({ reply, onClose, onSaved }: { reply: any; onClose: () => v
     <Modal
       open
       onClose={onClose}
-      title={reply.id ? 'Edit canned reply' : 'New canned reply'}
+      title={reply.id ? 'Edit quick reply' : 'New quick reply'}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
@@ -725,7 +802,7 @@ function CannedModal({ reply, onClose, onSaved }: { reply: any; onClose: () => v
         value={form.shortcut}
         onChange={(e) => setForm({ ...form, shortcut: e.target.value.replace(/^\//, '') })}
         placeholder="envio"
-        hint="Typed in the composer as /envio"
+        hint="You type /envio in the message box to use it"
         className="mb-3"
       />
       <Textarea
@@ -736,7 +813,7 @@ function CannedModal({ reply, onClose, onSaved }: { reply: any; onClose: () => v
         placeholder="Enviamos en 24-48h a toda España. Envío gratis desde 50 €."
       />
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}

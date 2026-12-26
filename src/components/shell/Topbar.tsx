@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabaseBrowser } from '@/lib/supabase/client'
-import { IconBell, IconChevronDown, IconMoon, IconSearch, IconSun, IconWhatsApp } from '@/components/icons'
-import { NAV_ITEMS } from './Sidebar'
+import { IconBell, IconChevronDown, IconMoon, IconSun, IconWhatsApp } from '@/components/icons'
+import { HeaderSearch } from './HeaderSearch'
 import { initialsOf } from '@/lib/phone'
 import { alertsOffQuietly } from '@/lib/push-client'
+import { clearUnsent } from '@/lib/unsent'
 
 export type ShellNotification = {
   id: string
@@ -65,18 +66,12 @@ export function Topbar({
   const [storeOpen, setStoreOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
   const [avatarOpen, setAvatarOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const searchRef = useRef<HTMLInputElement>(null)
 
   const unreadNotifs = notifications.filter((n) => !n.read_at).length
 
-  // ⌘K / Ctrl-K focuses search, Escape closes every popover.
+  // Escape closes every popover.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        searchRef.current?.focus()
-      }
       if (e.key === 'Escape') {
         setStoreOpen(false)
         setNotifOpen(false)
@@ -101,16 +96,11 @@ export function Topbar({
   }, [])
 
   async function signOut() {
+    clearUnsent()
     await alertsOffQuietly()
     await supabaseBrowser().auth.signOut()
     router.push('/login')
     router.refresh()
-  }
-
-  function submitSearch(e: React.FormEvent) {
-    e.preventDefault()
-    const q = query.trim()
-    if (q) router.push(`/contacts?q=${encodeURIComponent(q)}`)
   }
 
   const popover =
@@ -131,7 +121,7 @@ export function Topbar({
       <div data-r="mobileonly" className="hidden items-center gap-[9px]">
         <span
           className="flex h-7 w-7 min-w-7 items-center justify-center rounded-lg"
-          style={{ background: '#16A34A' }}
+          style={{ background: 'var(--w-btn)' }}
         >
           <IconWhatsApp size={16} style={{ color: '#fff' }} />
         </span>
@@ -145,28 +135,7 @@ export function Topbar({
         </button>
       </div>
 
-      <form
-        onSubmit={submitSearch}
-        data-r="hide"
-        className="flex w-[320px] items-center gap-2 rounded-lg border px-3 py-[7px]"
-        style={{ background: 'var(--w-canvas)', borderColor: 'var(--w-border)' }}
-      >
-        <IconSearch size={15} style={{ color: '#6B7280' }} />
-        <input
-          ref={searchRef}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search contacts, orders, messages…"
-          className="min-w-0 flex-1 border-0 bg-transparent text-[13px] outline-none"
-        />
-        <span
-          data-r="hide"
-          className="rounded border px-[5px] py-px text-[10.5px]"
-          style={{ fontFamily: "'JetBrains Mono', monospace", color: 'var(--w-muted)', borderColor: 'var(--w-border)' }}
-        >
-          ⌘K
-        </span>
-      </form>
+      <HeaderSearch />
 
       {/* store switcher */}
       <div data-r="hide" data-popover className="relative">
@@ -181,9 +150,9 @@ export function Topbar({
         >
           <span
             className="h-2 w-2 rounded-full"
-            style={{ background: connected ? '#22C55E' : '#EF4444' }}
+            style={{ background: storeDomain ? '#22C55E' : '#9CA3AF' }}
           />
-          {storeName || 'No store connected'}
+          {storeName || storeDomain || 'No store connected'}
           <IconChevronDown size={13} />
         </button>
         {storeOpen && (
@@ -201,12 +170,12 @@ export function Topbar({
               >
                 <span
                   className="flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold"
-                  style={{ background: '#fff', color: '#16A34A' }}
+                  style={{ background: 'var(--w-card)', color: 'var(--w-green-text)' }}
                 >
-                  {initialsOf(storeName)}
+                  {initialsOf(storeName || storeDomain)}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-semibold">{storeName}</span>
+                  <span className="block truncate text-[13px] font-semibold">{storeName || 'Shopify store'}</span>
                   <span className="block truncate text-[11px]" style={{ color: 'var(--w-muted)' }}>
                     {storeDomain}
                   </span>
@@ -222,7 +191,7 @@ export function Topbar({
                 Manage connection →
               </a>
               <div className="px-2.5 pb-1 text-[11px]" style={{ color: 'var(--w-muted)' }}>
-                Multi-store is on the roadmap — one store per account today.
+                One store per account.
               </div>
             </div>
           </div>
@@ -236,6 +205,7 @@ export function Topbar({
         data-r="hide"
         onClick={onToggleDark}
         title={dark ? 'Switch to light' : 'Switch to dark'}
+        aria-label={dark ? 'Switch to light' : 'Switch to dark'}
         className="flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-lg border bg-transparent"
         style={{ borderColor: 'var(--w-border)', color: 'var(--w-muted)' }}
       >
@@ -250,7 +220,9 @@ export function Topbar({
             setStoreOpen(false)
             setAvatarOpen(false)
           }}
-          className="relative flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-lg border bg-transparent"
+          aria-label={unreadNotifs ? `Notifications, ${unreadNotifs} new` : 'Notifications'}
+          aria-expanded={notifOpen}
+          className="w-icon-btn relative flex h-[34px] w-[34px] cursor-pointer items-center justify-center rounded-lg border bg-transparent"
           style={{ borderColor: 'var(--w-border)', color: 'var(--w-muted)' }}
         >
           <IconBell size={17} />
@@ -269,7 +241,7 @@ export function Topbar({
                 <button
                   onClick={() => onRead(notifications.filter((n) => !n.read_at).map((n) => n.id))}
                   className="cursor-pointer border-0 bg-transparent p-0 text-[12px] font-semibold"
-                  style={{ color: '#16A34A' }}
+                  style={{ color: 'var(--w-green-text)' }}
                 >
                   Mark all as read
                 </button>
@@ -315,11 +287,13 @@ export function Topbar({
             setStoreOpen(false)
             setNotifOpen(false)
           }}
+          aria-label="Your account"
+          aria-expanded={avatarOpen}
           className="flex cursor-pointer items-center gap-2 rounded-full border-0 bg-transparent p-0"
         >
           <span
             className="flex h-8 w-8 items-center justify-center rounded-full text-[12.5px] font-bold text-white"
-            style={{ background: '#16A34A' }}
+            style={{ background: 'var(--w-btn)' }}
           >
             {initialsOf(userName, userEmail)}
           </span>
@@ -346,7 +320,7 @@ export function Topbar({
             <button
               onClick={signOut}
               className="w-full cursor-pointer rounded-lg border-0 bg-transparent px-3 py-2 text-left text-[13px]"
-              style={{ color: '#EF4444' }}
+              style={{ color: 'var(--w-error-text)' }}
             >
               Sign out
             </button>
@@ -357,4 +331,3 @@ export function Topbar({
   )
 }
 
-export { NAV_ITEMS }

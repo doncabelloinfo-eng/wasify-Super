@@ -1,17 +1,20 @@
 'use client'
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'next/navigation'
+import Link from 'next/link'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
   Button, Card, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Table, TableSkeleton, Td, Th, ToastProvider, money, num, relTime, shortDate, useToast,
+  Table, TableSkeleton, Td, Th, ToastProvider, money, num, relTime, shortDate, useAsk, useToast,
 } from '@/components/ui'
 import {
   IconContacts, IconDownload, IconFilter, IconPlus, IconSearch, IconUpload, IconX,
 } from '@/components/icons'
 import { SegmentBuilder, emptyDefinition, useSegmentPreview, RfmPill } from '@/components/SegmentBuilder'
-import { avatarColors, formatPhone, initialsOf } from '@/lib/phone'
+import { SEGMENT_LABEL, STAGE_TONE, stageDef, type Segment, type StageKey } from '@/lib/b2b/facts'
+import { avatarColors, contactAddress, formatPhone, initialsOf } from '@/lib/phone'
 import type { SegmentDefinition } from '@/lib/types'
+import { BusinessCard } from '../inbox/BusinessCard'
 
 export default function ContactsPage() {
   return (
@@ -25,10 +28,14 @@ export default function ContactsPage() {
 
 function ContactsScreen() {
   const toast = useToast()
+  const ask = useAsk()
   const params = useSearchParams()
 
   const [rows, setRows] = useState<any[] | null>(null)
   const [total, setTotal] = useState(0)
+  /** Spending, orders and buyer groups say something only while shop orders come in. */
+  const [shop, setShop] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [page, setPage] = useState(0)
   const [q, setQ] = useState(params.get('q') ?? '')
   const [segmentId, setSegmentId] = useState(params.get('segment') ?? '')
@@ -43,27 +50,36 @@ function ContactsScreen() {
   const [importOpen, setImportOpen] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const [adhoc, setAdhoc] = useState<SegmentDefinition | null>(null)
+  /** The rows come from the advanced filter instead of the list. */
+  const [matched, setMatched] = useState(false)
   const [detailId, setDetailId] = useState<string | null>(null)
+
+  const getPage = useCallback(async (nr: number, size?: number) => {
+    const url = new URL('/api/contacts', window.location.origin)
+    url.searchParams.set('page', String(nr))
+    if (size) url.searchParams.set('size', String(size))
+    if (q) url.searchParams.set('q', q)
+    if (segmentId) url.searchParams.set('segment', segmentId)
+    if (tagId) url.searchParams.set('tag', tagId)
+    const res = await fetch(url, { cache: 'no-store' })
+    const json = await res.json()
+    if (!res.ok) throw new Error(json.error)
+    return json
+  }, [q, segmentId, tagId])
 
   const load = useCallback(async () => {
     setError('')
     try {
-      const url = new URL('/api/contacts', window.location.origin)
-      url.searchParams.set('page', String(page))
-      if (q) url.searchParams.set('q', q)
-      if (segmentId) url.searchParams.set('segment', segmentId)
-      if (tagId) url.searchParams.set('tag', tagId)
-
-      const res = await fetch(url, { cache: 'no-store' })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error)
+      const json = await getPage(page)
+      setMatched(false)
       setRows(json.contacts)
       setTotal(json.total)
+      setShop(json.shop)
     } catch (e: any) {
       setError(e.message)
       setRows([])
     }
-  }, [page, q, segmentId, tagId])
+  }, [getPage, page])
 
   useEffect(() => {
     load()
@@ -81,6 +97,11 @@ function ContactsScreen() {
 
   // Debounce the search box so typing does not fire a request per keystroke.
   const [searchInput, setSearchInput] = useState(q)
+  // The search at the top of the app comes in through the address.
+  const asked = params.get('q')
+  useEffect(() => {
+    if (asked !== null) setSearchInput(asked)
+  }, [asked])
   useEffect(() => {
     const t = setTimeout(() => {
       setQ(searchInput)
@@ -95,7 +116,7 @@ function ContactsScreen() {
    * only the placeholder, and clicking does nothing.
    */
   async function createTag(): Promise<string | null> {
-    const name = prompt('Name for the new tag')?.trim()
+    const name = await ask({ title: 'New tag', yes: 'Create', field: { label: 'Name of the tag' } })
     if (!name) return null
 
     // The unique constraint is (user_id, name) and case-SENSITIVE, so "vip"
@@ -124,7 +145,9 @@ function ContactsScreen() {
   async function bulk(action: string, tag?: string) {
     const ids = [...selected]
     if (!ids.length) return
-    if (action === 'delete' && !confirm(`Delete ${ids.length} contacts? This cannot be undone.`)) return
+    const many = `${num(ids.length)} ${ids.length === 1 ? 'contact' : 'contacts'}`
+    if (action === 'delete' && (await ask({ title: `Delete ${many}?`, body: 'Their chats and notes are deleted too. This cannot be undone.', yes: `Delete ${many}`, danger: true })) === null) return
+    if (action === 'opt_out' && (await ask({ title: `Stop all messages to ${many}?`, body: 'They get no automatic message, no broadcast and no answer from the AI any more.', yes: 'Stop messages', danger: true })) === null) return
 
     const res = await fetch('/api/contacts/bulk', {
       method: 'POST',
@@ -132,27 +155,40 @@ function ContactsScreen() {
       body: JSON.stringify({ ids, action, tag_id: tag }),
     })
     const json = await res.json()
-    toast(res.ok ? `${ids.length} contacts updated` : json.error, res.ok ? 'green' : 'red')
+    toast(res.ok ? `${many} ${action === 'delete' ? 'deleted' : 'updated'}` : json.error, res.ok ? 'green' : 'red')
     setSelected(new Set())
     load()
   }
 
-  function exportCsv() {
-    if (!rows?.length) return
-    const header = ['name', 'phone', 'email', 'company', 'country', 'city', 'lifetime_spent', 'orders_count', 'opt_in_status', 'rfm_segment']
-    const lines = [
-      header.join(','),
-      ...rows.map((r) =>
-        header.map((h) => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(',')
-      ),
-    ]
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+  /** Everybody the search and the filters match, not only the page on the screen. */
+  async function exportCsv() {
+    setExporting(true)
+    const all: any[] = []
+    try {
+      if (matched) all.push(...(rows ?? []))
+      else for (let nr = 0; ; nr++) {
+        const json = await getPage(nr, EXPORT_PAGE)
+        all.push(...json.contacts)
+        if (json.contacts.length < EXPORT_PAGE) break
+      }
+    } catch {
+      toast('The export stopped half way, so no file was saved. Try again.', 'red')
+      return
+    } finally {
+      setExporting(false)
+    }
+    const header = ['name', 'phone', 'email', 'business', 'type', 'stage', 'company', 'country', 'city', 'opt_in_status', ...(shop ? ['lifetime_spent', 'orders_count', 'rfm_segment'] : [])]
+    const value = (r: any, h: string) => (h === 'business' ? r.lead?.business_name : h === 'type' ? r.lead?.segment && SEGMENT_LABEL[r.lead.segment as Segment] : h === 'stage' ? r.lead && stageDef(r.lead.stage).name : r[h])
+    // A leading = + - @ would be run as a formula by Excel.
+    const cell = (v: unknown) => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`
+    const lines = [header.join(','), ...all.map((r) => header.map((h) => cell(value(r, h))).join(','))]
+    const blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
     a.download = `wasify-contacts-${new Date().toISOString().slice(0, 10)}.csv`
     a.click()
     URL.revokeObjectURL(a.href)
-    toast(`Exported ${rows.length} contacts from this page`)
+    toast(`${num(all.length)} contacts exported`)
   }
 
   const pages = Math.ceil(total / 50)
@@ -168,10 +204,10 @@ function ContactsScreen() {
         }
         actions={
           <>
-            <Button onClick={() => setImportOpen(true)}>
+            <Button data-r="hide" onClick={() => setImportOpen(true)}>
               <IconUpload size={13} /> Import CSV
             </Button>
-            <Button onClick={exportCsv} disabled={!rows?.length}>
+            <Button onClick={exportCsv} loading={exporting} disabled={!rows?.length}>
               <IconDownload size={13} /> Export
             </Button>
             <Button variant="primary" onClick={() => setAddOpen(true)}>
@@ -241,6 +277,7 @@ function ContactsScreen() {
             <AdhocFilter definition={adhoc} onChange={setAdhoc} tags={tags} onApplied={(ids) => {
               setRows(ids)
               setTotal(ids.length)
+              setMatched(true)
             }} />
           </div>
         )}
@@ -248,9 +285,9 @@ function ContactsScreen() {
 
       {/* bulk bar */}
       {selected.size > 0 && (
-        <Card padding={10} className="mb-3.5" style={{ background: 'var(--w-greentint)', borderColor: '#BBF7D0' }}>
+        <Card padding={10} className="mb-3.5" style={{ background: 'var(--w-greentint)' }}>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13px] font-semibold" style={{ color: '#15803D' }}>
+            <span className="text-[13px] font-semibold" style={{ color: 'var(--w-green-text)' }}>
               {selected.size} selected
             </span>
             <select
@@ -263,7 +300,7 @@ function ContactsScreen() {
                 if (tagId) bulk('tag', tagId)
               }}
               className="cursor-pointer rounded-lg border px-2 py-1 text-[12.5px]"
-              style={{ background: '#fff', borderColor: '#BBF7D0' }}
+              style={{ background: 'var(--w-card)', color: 'var(--w-text)', borderColor: 'var(--w-border)' }}
             >
               <option value="">{tags.length ? 'Add tag…' : 'Add tag… (none yet)'}</option>
               {tags.map((t) => (
@@ -274,7 +311,7 @@ function ContactsScreen() {
               <option value="__new">+ Create a new tag…</option>
             </select>
             <Button size="sm" onClick={() => bulk('opt_out')}>
-              Mark opted out
+              Stop messages
             </Button>
             <Button size="sm" variant="danger" onClick={() => bulk('delete')}>
               Delete
@@ -294,7 +331,7 @@ function ContactsScreen() {
 
       <Card padding={0}>
         {!rows ? (
-          <TableSkeleton rows={8} cols={7} />
+          <TableSkeleton rows={8} cols={6} />
         ) : rows.length === 0 ? (
           <EmptyState
             icon={<IconContacts size={32} />}
@@ -302,7 +339,7 @@ function ContactsScreen() {
             body={
               q || segmentId || tagId
                 ? 'Try a different search or clear the filters.'
-                : 'Contacts appear automatically when someone messages your WhatsApp number or places a Shopify order. You can also import a CSV.'
+                : 'Contacts appear by themselves when someone writes to you or fills in the Meta form. You can also import a list.'
             }
             action={
               !q && !segmentId && !tagId ? (
@@ -313,7 +350,7 @@ function ContactsScreen() {
             }
           />
         ) : (
-          <Table minWidth={980}>
+          <Table minWidth={shop ? 1100 : 860}>
             <thead>
               <tr>
                 <Th width={36}>
@@ -323,18 +360,23 @@ function ContactsScreen() {
                     onChange={(e) =>
                       setSelected(e.target.checked ? new Set(rows.map((r) => r.id)) : new Set())
                     }
+                    aria-label="Select everybody on this page"
                     className="cursor-pointer"
                     style={{ accentColor: '#16A34A' }}
                   />
                 </Th>
                 <Th>Name</Th>
+                <Th>Business</Th>
+                <Th>Stage</Th>
                 <Th>Phone</Th>
                 <Th>Tags</Th>
-                <Th align="right">Spent</Th>
-                <Th align="right">Orders</Th>
-                <Th>Last order</Th>
-                <Th>Opt-in</Th>
-                <Th>RFM</Th>
+                {shop && <>
+                  <Th align="right">Spent</Th>
+                  <Th align="right">Orders</Th>
+                  <Th>Last order</Th>
+                  <Th>Buyer group</Th>
+                </>}
+                <Th>Messages</Th>
               </tr>
             </thead>
             <tbody>
@@ -350,6 +392,7 @@ function ContactsScreen() {
                     <Td>
                       <input
                         type="checkbox"
+                        aria-label={`Select ${c.name || contactAddress(c)}`}
                         checked={selected.has(c.id)}
                         onClick={(e) => e.stopPropagation()}
                         onChange={(e) =>
@@ -372,7 +415,7 @@ function ContactsScreen() {
                           {initialsOf(c.name, c.phone)}
                         </span>
                         <span className="min-w-0">
-                          <span className="block truncate font-medium">{c.name || '—'}</span>
+                          <button onClick={() => setDetailId(c.id)} className="block min-h-0 max-w-full cursor-pointer truncate border-0 bg-transparent p-0 text-left font-medium" style={{ color: 'var(--w-text)', minHeight: 0 }}>{c.name || '—'}</button>
                           {c.email && (
                             <span className="block truncate text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
                               {c.email}
@@ -381,16 +424,19 @@ function ContactsScreen() {
                         </span>
                       </span>
                     </Td>
-                    <Td style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12 }}>
-                      {formatPhone(c.phone)}
+                    <Td>
+                      <span className="block">{c.lead?.business_name || c.company || '—'}</span>
+                      {c.lead?.segment && <span className="block text-[11.5px]" style={{ color: 'var(--w-muted)' }}>{SEGMENT_LABEL[c.lead.segment as Segment]}</span>}
                     </Td>
+                    <Td>{c.lead ? <Pill tone={STAGE_TONE[c.lead.stage as StageKey]}>{stageDef(c.lead.stage).name}</Pill> : '—'}</Td>
+                    <Td className="whitespace-nowrap">{c.phone ? formatPhone(c.phone) : '—'}</Td>
                     <Td>
                       <span className="flex flex-wrap gap-1">
                         {(c.tags ?? []).slice(0, 3).map((t: any) => (
                           <span
                             key={t.id}
                             className="rounded-full px-1.5 py-px text-[10.5px] font-semibold"
-                            style={{ background: 'var(--w-greentint)', color: '#16A34A' }}
+                            style={{ background: 'var(--w-greentint)', color: 'var(--w-green-text)' }}
                           >
                             {t.name}
                           </span>
@@ -402,22 +448,24 @@ function ContactsScreen() {
                         )}
                       </span>
                     </Td>
-                    <Td align="right" className="font-semibold">
-                      {money(c.lifetime_spent)}
-                    </Td>
-                    <Td align="right">{c.orders_count}</Td>
-                    <Td style={{ color: 'var(--w-muted)' }}>{c.last_order_at ? shortDate(c.last_order_at) : '—'}</Td>
+                    {shop && <>
+                      <Td align="right" className="font-semibold">
+                        {money(c.lifetime_spent)}
+                      </Td>
+                      <Td align="right">{c.orders_count}</Td>
+                      <Td style={{ color: 'var(--w-muted)' }}>{c.last_order_at ? shortDate(c.last_order_at) : '—'}</Td>
+                      <Td>
+                        <RfmPill tier={c.rfm_segment} />
+                      </Td>
+                    </>}
                     <Td>
                       <Pill
                         tone={
                           c.opt_in_status === 'opted_in' ? 'green' : c.opt_in_status === 'opted_out' ? 'red' : 'gray'
                         }
                       >
-                        {c.opt_in_status === 'opted_in' ? 'Opted in' : c.opt_in_status === 'opted_out' ? 'Opted out' : 'Unknown'}
+                        {CONSENT[c.opt_in_status] ?? 'Not asked'}
                       </Pill>
-                    </Td>
-                    <Td>
-                      <RfmPill tier={c.rfm_segment} />
                     </Td>
                   </tr>
                 )
@@ -504,7 +552,7 @@ function AdhocFilter({
     <>
       <SegmentBuilder definition={definition} onChange={onChange} tags={tags} />
       <div className="mt-3 flex items-center gap-3">
-        <span className="text-[13px] font-semibold" style={{ color: '#16A34A' }}>
+        <span className="text-[13px] font-semibold" style={{ color: 'var(--w-green-text)' }}>
           {loading ? 'Counting…' : `${num(count ?? 0)} match`}
         </span>
         <Button size="sm" variant="primary" onClick={apply}>
@@ -597,7 +645,7 @@ function AddContactModal({
                   className="cursor-pointer rounded-full border px-2.5 py-[3px] text-[12px] font-medium"
                   style={{
                     background: on ? 'var(--w-greentint)' : 'var(--w-card)',
-                    color: on ? '#16A34A' : 'var(--w-muted)',
+                    color: on ? 'var(--w-green-text)' : 'var(--w-muted)',
                     borderColor: on ? '#BBF7D0' : 'var(--w-border)',
                   }}
                 >
@@ -610,12 +658,19 @@ function AddContactModal({
       )}
 
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}
     </Modal>
   )
+}
+
+const EXPORT_PAGE = 500
+const CONSENT: Record<string, string> = { opted_in: 'Agreed', opted_out: 'Said stop' }
+/** What happened, as written in consent_events. The form agrees to an answer on their request, not to offers. */
+const CONSENT_EVENT: Record<string, string> = {
+  opt_in: 'Agreed', opt_out: 'Said stop', resubscribe: 'Taken off the stop list', lead_contact: 'Asked us to contact them',
 }
 
 const IMPORT_FIELDS = [
@@ -843,7 +898,7 @@ function ImportModal({
           {result.tagWarning && (
             <div
               className="mt-2 rounded-lg px-3 py-2 text-[12.5px]"
-              style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+              style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
             >
               {result.tagWarning}
             </div>
@@ -866,7 +921,7 @@ function ImportModal({
                       <tr key={i}>
                         <Td>{e.row}</Td>
                         <Td style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12 }}>{e.phone || '—'}</Td>
-                        <Td style={{ color: '#B91C1C' }}>{e.reason}</Td>
+                        <Td style={{ color: 'var(--w-error-text)' }}>{e.reason}</Td>
                       </tr>
                     ))}
                   </tbody>
@@ -933,7 +988,7 @@ function ImportModal({
               {!hasPhone && (
                 <div
                   className="mt-2 rounded-lg px-3 py-2 text-[12.5px]"
-                  style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+                  style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
                 >
                   Map one column to <b>Phone</b> to continue.
                 </div>
@@ -952,7 +1007,7 @@ function ImportModal({
                           className="cursor-pointer rounded-full border px-2.5 py-[3px] text-[12px] font-medium"
                           style={{
                             background: on ? 'var(--w-greentint)' : 'var(--w-card)',
-                            color: on ? '#16A34A' : 'var(--w-muted)',
+                            color: on ? 'var(--w-green-text)' : 'var(--w-muted)',
                             borderColor: on ? '#BBF7D0' : 'var(--w-border)',
                           }}
                         >
@@ -994,7 +1049,7 @@ function ImportModal({
                   className="h-full rounded-full transition-all duration-300"
                   style={{
                     width: `${rows.length ? Math.round((progress / rows.length) * 100) : 0}%`,
-                    background: '#16A34A',
+                    background: 'var(--w-btn)',
                   }}
                 />
               </div>
@@ -1002,7 +1057,7 @@ function ImportModal({
           )}
 
           {error && (
-            <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+            <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
               {error}
             </div>
           )}
@@ -1012,107 +1067,138 @@ function ImportModal({
   )
 }
 
+const DETAILS = [['name', 'Name'], ['email', 'Email'], ['company', 'Company'], ['city', 'City'], ['postcode', 'Postal code']] as const
+
+/** One contact: who it is, and the way to their chat and their lead. */
 function ContactDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
   const toast = useToast()
+  const ask = useAsk()
+  const router = useRouter()
   const [data, setData] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [form, setForm] = useState<Record<string, string> | null>(null)
+  const [busy, setBusy] = useState('')
 
-  useEffect(() => {
-    fetch(`/api/contacts/${id}`, { cache: 'no-store' })
-      .then((r) => r.json())
-      .then(setData)
+  const load = useCallback(async () => {
+    setError('')
+    try {
+      const res = await fetch(`/api/contacts/${id}`, { cache: 'no-store' })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error)
+      setData(json)
+    } catch (e: any) {
+      setError(e.message || 'Could not load')
+    }
   }, [id])
+  useEffect(() => {
+    load()
+  }, [load])
 
   const c = data?.contact
+  const stopped = c?.opt_in_status === 'opted_out'
 
-  async function toggleOptIn() {
-    const next = c.opt_in_status === 'opted_in' ? 'opted_out' : 'opted_in'
-    await fetch(`/api/contacts/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ opt_in_status: next }),
-    })
-    toast(next === 'opted_in' ? 'Marked opted in' : 'Marked opted out')
-    setData((d: any) => ({ ...d, contact: { ...d.contact, opt_in_status: next } }))
+  async function send(url: string, method: string, body: unknown, key: string) {
+    setBusy(key)
+    try {
+      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error)
+      return json
+    } catch (e: any) {
+      toast(e.message || 'That did not work. Try again.', 'red')
+      return null
+    } finally {
+      setBusy('')
+    }
+  }
+
+  async function openChat() {
+    const json = await send('/api/conversations', 'POST', { contact_id: id }, 'chat')
+    if (json) router.push(`/inbox?${c.phone ? '' : 'ch=email&'}c=${json.conversation_id}`)
+  }
+
+  async function save() {
+    if (!(await send(`/api/contacts/${id}`, 'PATCH', form, 'save'))) return
+    toast('Saved')
+    setForm(null)
+    load()
+    onChanged()
+  }
+
+  async function changeConsent() {
+    const sure = await ask(stopped
+      ? { title: 'Write to them again?', body: 'Do this only if they told you that they want your messages again.', yes: 'Yes, they agreed', danger: true }
+      : { title: 'Stop all messages to them?', body: 'They get no automatic message, no broadcast and no answer from the AI any more.', yes: 'Stop messages', danger: true })
+    if (sure === null || !(await send(`/api/contacts/${id}`, 'PATCH', { opt_in_status: stopped ? 'opted_in' : 'opted_out' }, 'consent'))) return
+    toast('Saved')
+    load()
     onChanged()
   }
 
   return (
-    <Modal open onClose={onClose} title={c?.name || 'Contact'} width={600}>
-      {!data ? (
-        <TableSkeleton rows={5} cols={2} />
-      ) : (
+    <Modal
+      open onClose={onClose} title={c?.name || data?.lead?.business_name || 'Contact'} width={600}
+      footer={form ? (
         <>
-          <div className="mb-4 grid gap-2" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-            {[
-              ['Total spent', money(c.lifetime_spent)],
-              ['Orders', String(c.orders_count)],
-              ['AOV', money(c.avg_order_value)],
-            ].map(([label, value]) => (
-              <div
-                key={label}
-                className="rounded-lg border p-2.5"
-                style={{ background: 'var(--w-card2)', borderColor: 'var(--w-border)' }}
-              >
-                <div className="text-[11px]" style={{ color: 'var(--w-muted)' }}>
-                  {label}
-                </div>
-                <div className="text-[15px] font-bold">{value}</div>
-              </div>
-            ))}
-          </div>
-
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 13 }}>{formatPhone(c.phone)}</span>
-            {c.email && <span className="text-[13px]">{c.email}</span>}
-            <RfmPill tier={c.rfm_segment} />
-            <Button size="sm" onClick={toggleOptIn} style={{ marginLeft: 'auto' }}>
-              {c.opt_in_status === 'opted_in' ? 'Mark opted out' : 'Mark opted in'}
+          <Button onClick={() => setForm(null)}>Cancel</Button>
+          <Button variant="primary" loading={busy === 'save'} onClick={save}>Save</Button>
+        </>
+      ) : c && (
+        <>
+          <Button onClick={() => setForm(Object.fromEntries(DETAILS.map(([k]) => [k, c[k] ?? ''])))}>Edit</Button>
+          {data.lead && <Link href={`/leads?id=${data.lead.id}`}><Button>Open lead</Button></Link>}
+          <Button variant="primary" loading={busy === 'chat'} onClick={openChat}>Open chat</Button>
+        </>
+      )}
+    >
+      {error ? <ErrorState error={error} onRetry={load} /> : !data ? (
+        <TableSkeleton rows={5} cols={2} />
+      ) : form ? (
+        <div className="flex flex-col gap-3">
+          {DETAILS.map(([k, label]) => <Input key={k} label={label} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />)}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13.5px]">
+            {c.phone && <span>{formatPhone(c.phone)}</span>}
+            {c.email && <span>{c.email}</span>}
+            <Pill tone={stopped ? 'red' : c.opt_in_status === 'opted_in' ? 'green' : 'gray'}>{CONSENT[c.opt_in_status] ?? 'Not asked'}</Pill>
+            <Button size="sm" loading={busy === 'consent'} onClick={changeConsent} style={{ marginLeft: 'auto' }}>
+              {stopped ? 'Write to them again' : 'Stop messages'}
             </Button>
           </div>
 
-          <div className="mb-1.5 text-[11px] font-bold uppercase tracking-[.05em]" style={{ color: 'var(--w-muted)' }}>
-            Recent orders
-          </div>
-          {data.orders.length === 0 ? (
-            <div className="mb-4 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
-              No orders yet.
-            </div>
-          ) : (
-            <div className="mb-4">
+          {data.lead && <BusinessCard lead={data.lead} orders={data.b2b_orders} />}
+
+          {data.orders.length > 0 && (
+            <div>
+              <Heading>Shop orders · {money(c.lifetime_spent)} in {num(c.orders_count)}</Heading>
               {data.orders.slice(0, 5).map((o: any) => (
-                <div
-                  key={o.id}
-                  className="flex justify-between py-1.5 text-[12.5px]"
-                  style={{ borderBottom: '1px solid var(--w-border)' }}
-                >
-                  <span style={{ fontFamily: "'JetBrains Mono', monospace" }}>
-                    {o.order_number || o.shopify_order_id}
-                  </span>
-                  <span>
-                    {money(o.total_price, o.currency)} · {shortDate(o.shopify_created_at)}
-                  </span>
+                <div key={o.id} className="flex justify-between py-1.5 text-[12.5px]" style={{ borderBottom: '1px solid var(--w-border)' }}>
+                  <span>{o.order_number || o.shopify_order_id}</span>
+                  <span>{money(o.total_price, o.currency)} · {shortDate(o.shopify_created_at)}</span>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="mb-1.5 text-[11px] font-bold uppercase tracking-[.05em]" style={{ color: 'var(--w-muted)' }}>
-            Consent log
-          </div>
-          {data.consent.length === 0 ? (
-            <div className="text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
-              No consent events recorded.
-            </div>
-          ) : (
-            data.consent.map((e: any) => (
+          <div>
+            <Heading>Agreed to messages</Heading>
+            {data.consent.length === 0 ? (
+              <div className="text-[12.5px]" style={{ color: 'var(--w-muted)' }}>Nothing recorded yet.</div>
+            ) : data.consent.map((e: any) => (
               <div key={e.id} className="py-1 text-[12.5px]">
-                <b>{e.event === 'opt_in' ? '✓ Opted in' : '✕ Opted out'}</b> · {e.source ?? 'unknown'} ·{' '}
+                <b>{CONSENT_EVENT[e.event] ?? e.event}</b> · {e.source === 'manual' ? 'changed by the team' : e.source ?? 'source not known'} ·{' '}
                 <span style={{ color: 'var(--w-muted)' }}>{relTime(e.created_at)}</span>
               </div>
-            ))
-          )}
-        </>
+            ))}
+          </div>
+        </div>
       )}
     </Modal>
   )
+}
+
+function Heading({ children }: { children: React.ReactNode }) {
+  return <div className="mb-1 text-[12.5px] font-semibold" style={{ color: 'var(--w-muted)' }}>{children}</div>
 }

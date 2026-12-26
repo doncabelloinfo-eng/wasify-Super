@@ -62,9 +62,36 @@ export async function GET(request: Request) {
       })
     }
 
+    await addWork(supabase, rows, email ? 'email' : 'whatsapp')
     const sum = (field: string) => (waiting.data ?? []).reduce((n: number, r: any) => n + (r[field] ?? 0), 0)
     return { conversations: rows, unread: { whatsapp: sum('unread_count'), email: sum('email_unread') } }
   })
+}
+
+/** What the team has to do in each chat, and which business it is. */
+async function addWork(supabase: any, rows: any[], channel: 'whatsapp' | 'email') {
+  const ids = [...new Set(rows.map((r) => r.contact_id).filter(Boolean))]
+  // Ids travel in the address of the request, which has a maximum length.
+  const parts = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100))
+  const [drafts, handoffs, ...leadParts] = await Promise.all([
+    supabase.from('ai_replies').select('conversation_id').eq('status', 'draft').eq('channel', channel).limit(1000),
+    supabase.from('chatbot_handoffs').select('conversation_id').is('resolved_at', null).not('summary', 'is', null).limit(1000),
+    ...parts.map((part) => supabase.from('b2b_leads')
+      .select('id, contact_id, business_name, stage, verification, verified_at, closed_at')
+      .in('contact_id', part).is('duplicate_of', null).order('created_at', { ascending: false })),
+  ])
+  const has = (res: any) => new Set((res.data ?? []).map((r: any) => r.conversation_id))
+  const drafted = has(drafts)
+  const waiting = has(handoffs)
+  const leads = leadParts.flatMap((p: any) => p.data ?? [])
+  for (const r of rows) {
+    const own = leads.filter((l: any) => l.contact_id === r.contact_id)
+    const lead = own.find((l: any) => !l.closed_at) ?? own[0] ?? null
+    r.lead = lead && { id: lead.id, business_name: lead.business_name, stage: lead.stage }
+    r.needs = waiting.has(r.id) ? 'person'
+      : drafted.has(r.id) ? 'draft'
+      : lead && lead.verification === 'requested' && !lead.closed_at && !lead.verified_at ? 'verify' : null
+  }
 }
 
 /** Start a new chat: resolve or create the contact, then its conversation. */

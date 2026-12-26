@@ -26,6 +26,9 @@ const ENTITIES: Record<string, string> = {
   Aacute: 'Á', Eacute: 'É', Iacute: 'Í', Oacute: 'Ó', Uacute: 'Ú', Ntilde: 'Ñ', iquest: '¿', iexcl: '¡',
 }
 
+/** Some mail programs put HTML in the text part. An address in <angle brackets> stays. */
+export const withoutTags = (text: string) => text.replace(/<\/?(?:a|b|br|div|em|font|h[1-6]|i|img|li|ol|p|span|strong|table|tbody|td|th|tr|u|ul)(?:\s[^<>]*)?\/?>/gi, ' ')
+
 export function htmlToText(html: string): string {
   return html
     .replace(/<(head|style|script|title)\b[\s\S]*?<\/\1>/gi, ' ')

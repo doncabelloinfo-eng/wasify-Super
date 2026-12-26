@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Button, Card, EmptyState, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Skeleton, Textarea, ToastProvider, num, relTime, useToast,
+  Skeleton, Textarea, ToastProvider, num, relTime, useAsk, useToast,
 } from '@/components/ui'
 import { IconPlus, IconRefresh, IconTemplates, IconTrash, IconX } from '@/components/icons'
+import { templateTitle } from '@/lib/b2b/facts'
 import type { MessageTemplate, TemplateButton } from '@/lib/types'
 
 const STATUS_TONE: Record<string, any> = {
@@ -17,6 +18,8 @@ const STATUS_TONE: Record<string, any> = {
   DISABLED: 'gray',
 }
 
+const word = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
+
 export default function TemplatesPage() {
   return (
     <ToastProvider>
@@ -27,6 +30,7 @@ export default function TemplatesPage() {
 
 function TemplatesScreen() {
   const toast = useToast()
+  const ask = useAsk()
   const [templates, setTemplates] = useState<MessageTemplate[] | null>(null)
   const [error, setError] = useState('')
   const [syncing, setSyncing] = useState(false)
@@ -65,7 +69,7 @@ function TemplatesScreen() {
   }
 
   async function remove(t: MessageTemplate) {
-    if (!confirm(`Delete "${t.name}"?`)) return
+    if ((await ask({ title: `Delete “${templateTitle(t.name)}”?`, body: 'It is deleted here and in Meta. Messages that use it can no longer be sent.', yes: 'Delete', danger: true })) === null) return
     const res = await fetch(`/api/templates/${t.id}`, { method: 'DELETE' })
     const json = await res.json()
     toast(res.ok ? 'Template deleted' : json.error, res.ok ? 'green' : 'red')
@@ -73,6 +77,7 @@ function TemplatesScreen() {
   }
 
   async function submit(t: MessageTemplate) {
+    if ((await ask({ title: `Send “${templateTitle(t.name)}” to Meta?`, body: 'Meta checks the text, usually within a day. While it is in review it cannot be changed.', yes: 'Send for review' })) === null) return
     const res = await fetch(`/api/templates/${t.id}/submit`, { method: 'POST' })
     const json = await res.json()
     toast(res.ok ? 'Submitted to Meta for review' : json.error, res.ok ? 'green' : 'red')
@@ -117,19 +122,19 @@ function TemplatesScreen() {
             onClick={() => setFilter(s)}
             className="cursor-pointer rounded-full border px-3 py-1 text-[12px] font-medium"
             style={{
-              background: filter === s ? '#16A34A' : 'var(--w-card)',
+              background: filter === s ? 'var(--w-btn)' : 'var(--w-card)',
               color: filter === s ? '#fff' : 'var(--w-muted)',
-              borderColor: filter === s ? '#16A34A' : 'var(--w-border)',
+              borderColor: filter === s ? 'var(--w-btn)' : 'var(--w-border)',
             }}
           >
-            {s === 'ALL' ? 'All' : s.charAt(0) + s.slice(1).toLowerCase()}
+            {s === 'PENDING' ? 'In review' : word(s)}
             {counts[s] ? ` (${counts[s]})` : ''}
           </button>
         ))}
       </div>
 
       {!templates && (
-        <div className="grid gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}>
+        <div className="grid gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(320px, 100%), 1fr))' }}>
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} h={150} />
           ))}
@@ -163,28 +168,23 @@ function TemplatesScreen() {
       )}
 
       {visible.length > 0 && (
-        <div className="grid gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))' }}>
+        <div className="grid gap-3.5" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(330px, 100%), 1fr))' }}>
           {visible.map((t) => (
             <Card key={t.id}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div
-                    className="truncate text-[13.5px] font-bold"
-                    style={{ fontFamily: "'JetBrains Mono', monospace" }}
-                  >
-                    {t.name}
-                  </div>
+                  <div className="break-words text-[14px] font-bold">{templateTitle(t.name)}</div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
-                    <span>{t.category}</span>·<span>{t.language}</span>
+                    <span className="break-all">{t.name}</span>·<span>{word(t.category)}</span>·<span>{t.language}</span>
                     {t.usage_count > 0 && <>·<span>{num(t.usage_count)} sends</span></>}
                   </div>
                 </div>
-                <Pill tone={STATUS_TONE[t.status] ?? 'gray'}>{t.status}</Pill>
+                <Pill tone={STATUS_TONE[t.status] ?? 'gray'}>{t.status === 'PENDING' ? 'In review' : word(t.status)}</Pill>
               </div>
 
               <div
                 className="mt-3 rounded-lg p-2.5 text-[12.5px] leading-relaxed"
-                style={{ background: 'var(--w-bubble-out)', color: '#111827' }}
+                style={{ background: 'var(--w-bubble-out)', color: 'var(--w-bubble-text)' }}
               >
                 {t.header_text && <div className="mb-1 font-bold">{t.header_text}</div>}
                 <div className="whitespace-pre-wrap">{t.body_text || '—'}</div>
@@ -199,7 +199,7 @@ function TemplatesScreen() {
                       <div
                         key={i}
                         className="rounded-md py-1 text-center text-[12px] font-semibold"
-                        style={{ background: '#fff', color: '#2563EB' }}
+                        style={{ background: 'var(--w-card)', color: 'var(--w-info-text)' }}
                       >
                         {b.text}
                       </div>
@@ -211,7 +211,7 @@ function TemplatesScreen() {
               {t.status === 'REJECTED' && t.rejected_reason && (
                 <div
                   className="mt-2 rounded-lg px-2.5 py-1.5 text-[11.5px]"
-                  style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}
+                  style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
                 >
                   ✕ Rejected: {t.rejected_reason}
                 </div>
@@ -226,7 +226,7 @@ function TemplatesScreen() {
                     Submit to Meta
                   </Button>
                 )}
-                <Button size="sm" variant="ghost" onClick={() => remove(t)} style={{ marginLeft: 'auto' }}>
+                <Button size="sm" variant="ghost" onClick={() => remove(t)} aria-label={`Delete ${templateTitle(t.name)}`} style={{ marginLeft: 'auto' }}>
                   <IconTrash size={13} />
                 </Button>
               </div>
@@ -388,16 +388,16 @@ function TemplateBuilder({
       {readOnly && (
         <div
           className="mb-3 rounded-lg px-3 py-2 text-[12.5px]"
-          style={{ background: 'var(--w-infotint)', color: '#1D4ED8' }}
+          style={{ background: 'var(--w-infotint)', color: 'var(--w-info-text)' }}
         >
           This template is {template!.status.toLowerCase()} in Meta and cannot be edited here. Change it in Meta
           Business Manager, then sync again.
         </div>
       )}
 
-      <div className="grid gap-4" style={{ gridTemplateColumns: '1.3fr 1fr' }}>
+      <div data-r="grid" className="grid gap-4" style={{ gridTemplateColumns: '1.3fr 1fr' }}>
         {/* editor */}
-        <div>
+        <div className="min-w-0">
           <div className="grid gap-2.5" style={{ gridTemplateColumns: '1fr 90px' }}>
             <Input
               label="Template name"
@@ -427,7 +427,7 @@ function TemplateBuilder({
                   className="cursor-pointer rounded-lg border px-2.5 py-1.5 text-[12px] font-medium disabled:cursor-not-allowed"
                   style={{
                     background: form.category === c ? 'var(--w-greentint)' : 'var(--w-card)',
-                    color: form.category === c ? '#16A34A' : 'var(--w-muted)',
+                    color: form.category === c ? 'var(--w-green-text)' : 'var(--w-muted)',
                     borderColor: form.category === c ? '#BBF7D0' : 'var(--w-border)',
                   }}
                 >
@@ -485,7 +485,7 @@ function TemplateBuilder({
                   />
                 </label>
                 {form.sample_values?.header_handle && (
-                  <span className="text-[12px] font-medium" style={{ color: '#16A34A' }}>
+                  <span className="text-[12px] font-medium" style={{ color: 'var(--w-green-text)' }}>
                     Sample uploaded ✓
                   </span>
                 )}
@@ -509,7 +509,7 @@ function TemplateBuilder({
           {(form.header_type === 'video' || form.header_type === 'document') && (
             <div
               className="mt-2.5 rounded-lg px-3 py-2 text-[12px] leading-relaxed"
-              style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+              style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
             >
               Video and document headers cannot be submitted from here yet — create that template in
               Meta Business Manager, then run <b>Sync from Meta</b>.
@@ -630,9 +630,9 @@ function TemplateBuilder({
             {(form.buttons ?? []).some((b: TemplateButton) => b.kind === 'url' && b.dynamic) && (
               <div
                 className="mt-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] leading-relaxed"
-                style={{ background: 'var(--w-ambertint)', color: '#92400E' }}
+                style={{ background: 'var(--w-ambertint)', color: 'var(--w-amber-text)' }}
               >
-                Dynamic URL: Meta appends only a <b>suffix</b> to the base you set here. Wasify sends the
+                Dynamic URL: Meta appends only a <b>suffix</b> to the base you set here. The app sends the
                 path+query of the cart URL as {`{{1}}`}. Make sure Meta saves it as a <b>Dynamic</b> URL — a
                 literal &quot;{`{{1}}`}&quot; stored as static text will never substitute.
               </div>
@@ -646,7 +646,7 @@ function TemplateBuilder({
           <div className="w-chat-canvas rounded-xl p-3.5" style={{ minHeight: 240 }}>
             <div
               className="wbubout ml-auto max-w-[95%] rounded-[10px] px-2.5 py-2"
-              style={{ background: 'var(--w-bubble-out)', color: '#111827', boxShadow: '0 1px 1px rgba(0,0,0,.08)' }}
+              style={{ background: 'var(--w-bubble-out)', color: 'var(--w-bubble-text)', boxShadow: '0 1px 1px rgba(0,0,0,.08)' }}
             >
               {form.header_type === 'text' && form.header_text && (
                 <div className="mb-1 text-[13px] font-bold">{form.header_text}</div>
@@ -686,7 +686,7 @@ function TemplateBuilder({
                   <div
                     key={i}
                     className="rounded-[10px] py-1.5 text-center text-[12.5px] font-semibold"
-                    style={{ background: 'var(--w-bubble-out)', color: '#2563EB' }}
+                    style={{ background: 'var(--w-bubble-out)', color: 'var(--w-info-text)' }}
                   >
                     {b.text || 'Button'}
                   </div>
@@ -704,7 +704,7 @@ function TemplateBuilder({
       </div>
 
       {error && (
-        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: '#B91C1C' }}>
+        <div className="mt-3 rounded-lg px-3 py-2 text-[12.5px]" style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}>
           {error}
         </div>
       )}

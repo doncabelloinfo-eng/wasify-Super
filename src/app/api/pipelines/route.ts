@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic'
 
 export async function GET() {
   return withAuth(async ({ supabase }) => {
-    const [pipelines, stages, deals, agents] = await Promise.all([
+    const [pipelines, stages, deals, agents, leads] = await Promise.all([
       supabase.from('pipelines').select('*').order('created_at'),
       supabase.from('pipeline_stages').select('*').order('position'),
       supabase
@@ -14,12 +14,15 @@ export async function GET() {
         .is('closed_at', null)
         .order('position'),
       supabase.from('agents').select('id, name'),
+      supabase.from('b2b_leads').select('id, deal_id').not('deal_id', 'is', null).limit(5000),
     ])
+    const leadOf = new Map((leads.data ?? []).map((l) => [l.deal_id, l.id]))
 
     return {
       pipelines: pipelines.data ?? [],
       stages: stages.data ?? [],
-      deals: deals.data ?? [],
+      // A card that belongs to a B2B lead opens that lead.
+      deals: (deals.data ?? []).map((d) => ({ ...d, lead_id: leadOf.get(d.id) ?? null })),
       agents: agents.data ?? [],
     }
   })
