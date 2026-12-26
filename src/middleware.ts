@@ -66,8 +66,10 @@ export async function middleware(request: NextRequest) {
     return response
   }
 
-  // Signed in and sitting on an auth page — send them to the app.
-  if (isPublicPage && pathname !== '/auth/callback') {
+  // Signed in and sitting on an auth page — send them to the app. The reset
+  // page is the exception: the emailed link signs you in BEFORE you choose
+  // the new password.
+  if (isPublicPage && pathname !== '/auth/callback' && pathname !== '/reset-password') {
     const url = request.nextUrl.clone()
     url.pathname = '/dashboard'
     url.search = ''

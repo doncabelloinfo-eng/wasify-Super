@@ -64,6 +64,9 @@ function LoginForm() {
           onChange={(e) => setPassword(e.target.value)}
           placeholder="••••••••"
         />
+        <Link href="/forgot-password" className="-mt-1 self-end text-[12.5px]">
+          Forgot password?
+        </Link>
 
         {error && (
           <div
