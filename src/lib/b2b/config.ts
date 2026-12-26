@@ -19,6 +19,13 @@ export type B2bConfig = {
   retention_mode: 'off' | 'report' | 'delete'
   retention_days: number
   storage_level: number
+  email_enabled: boolean
+  email_fallback_enabled: boolean
+  email_from_name: string | null
+  email_address: string | null
+  email_api_key: string | null
+  email_webhook_secret: string | null
+  company_request_enabled: boolean
   [key: string]: any
 }
 
@@ -28,6 +35,8 @@ const OFF = {
   capi_access_token: null, intake_enabled: false, first_message_enabled: false, followups_enabled: false,
   shopify_sync_enabled: false, capi_enabled: false, alert_phone: null, price_list_id: null,
   last_polled_at: null, retention_mode: 'report' as const, retention_days: 90, storage_level: 0,
+  email_enabled: false, email_fallback_enabled: false, email_from_name: null, email_address: null,
+  email_api_key: null, email_webhook_secret: null, company_request_enabled: false,
 }
 
 export async function getB2bConfig(db: any, userId: string): Promise<B2bConfig> {

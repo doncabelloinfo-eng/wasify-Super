@@ -121,7 +121,8 @@ export async function buildRecipients(db: any, userId: string, broadcast: any) {
   const { data: suppressed } = await db.from('suppression_list').select('phone').eq('user_id', userId)
   const suppressedPhones = (suppressed ?? []).map((s: any) => s.phone)
 
-  return contacts.map((c) => {
+  // Someone we only know by email has no number, and a broadcast is WhatsApp.
+  return contacts.filter((c) => c.phone).map((c) => {
     const isSuppressed =
       c.opt_in_status === 'opted_out' || suppressedPhones.some((p: string) => phonesMatch(p, c.phone))
     return {

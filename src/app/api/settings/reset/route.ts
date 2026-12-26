@@ -15,8 +15,8 @@ export const maxDuration = 60
  * and the photos, voice notes and documents customers sent.
  * KEPT: Shopify data (orders/products/checkouts — the store didn't change),
  * flow/automation/chatbot definitions, segment definitions, custom-field
- * definitions, credentials and settings, and the SUPPRESSION LIST — people
- * who said STOP stay suppressed across the number change; consent does not
+ * definitions, credentials and settings, and BOTH SUPPRESSION LISTS (phone and
+ * email) — people who said STOP stay suppressed across the number change; consent does not
  * reset with the SIM.
  *
  * Runs on the RLS client, so even a bug here cannot reach another tenant.
@@ -26,6 +26,7 @@ const WIPE_ORDER = [
   // Children before parents — most cascade anyway, but explicit order makes
   // a partial failure land in a sane, resumable state.
   'ai_replies',
+  'b2b_orders',
   'b2b_leads',
   'messages',
   'conversations',

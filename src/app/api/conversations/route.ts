@@ -1,25 +1,33 @@
 import { withAuth, jsonBody, badRequest } from '@/lib/api'
-import { findOrCreateContact, findOrCreateConversation } from '@/lib/contacts'
+import { findContactByEmail, findOrCreateContact, findOrCreateConversation, findOrCreateEmailContact } from '@/lib/contacts'
+import { cleanEmail } from '@/lib/email/text'
 import { sanitizePhone, isValidPhone } from '@/lib/phone'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-/** Conversation list for the inbox left pane. */
+const FIELDS =
+  'id, contact_id, status, assigned_to, labels, last_message_text, last_message_at, last_inbound_at, unread_count, email_last_text, email_last_at, email_last_inbound_at, email_unread, contacts:contact_id (id, name, phone, email, rfm_segment, locale, opt_in_status)'
+
+/** Conversation list for the inbox left pane. WhatsApp and email each have their own. */
 export async function GET(request: Request) {
   return withAuth(async ({ supabase }) => {
     const url = new URL(request.url)
     const q = (url.searchParams.get('q') ?? '').trim()
     const filter = url.searchParams.get('filter') ?? 'all'
     const limit = Math.min(200, Number(url.searchParams.get('limit') ?? 100))
+    const email = url.searchParams.get('channel') === 'email'
+    /** A chat that must be in the answer: one just opened, or older than the list. */
+    const keep = url.searchParams.get('with')
 
     let query = supabase
       .from('conversations')
-      .select(
-        'id, contact_id, status, assigned_to, labels, last_message_text, last_message_at, last_inbound_at, unread_count, contacts:contact_id (id, name, phone, rfm_segment, locale, opt_in_status)'
-      )
-      .order('last_message_at', { ascending: false, nullsFirst: false })
+      .select(FIELDS)
+      .order(email ? 'email_last_at' : 'last_message_at', { ascending: false, nullsFirst: false })
       .limit(limit)
+    if (email) query = query.not('email_last_at', 'is', null)
+    // A chat with nothing in it yet is a WhatsApp chat waiting for its first message.
+    else query = query.or('last_message_at.not.is.null,email_last_at.is.null')
 
     if (filter === 'open' || filter === 'pending' || filter === 'closed') {
       query = query.eq('status', filter)
@@ -27,10 +35,17 @@ export async function GET(request: Request) {
       query = query.is('assigned_to', null)
     }
 
-    const { data, error } = await query
+    const [{ data, error }, waiting] = await Promise.all([
+      query,
+      supabase.from('conversations').select('unread_count, email_unread').or('unread_count.gt.0,email_unread.gt.0').limit(1000),
+    ])
     if (error) badRequest(error.message)
 
-    let rows = data ?? []
+    let rows: any[] = (data ?? []).filter((r: any) => email || r.contacts?.phone || r.last_message_at)
+    if (keep && /^[0-9a-f-]{36}$/i.test(keep) && !rows.some((r) => r.id === keep)) {
+      const { data: one } = await supabase.from('conversations').select(FIELDS).eq('id', keep).maybeSingle()
+      if (one) rows = [one, ...rows]
+    }
 
     // Free-text search runs in JS so it can span contact fields and preview text.
     if (q) {
@@ -41,21 +56,31 @@ export async function GET(request: Request) {
         return (
           c?.name?.toLowerCase().includes(needle) ||
           (digits && c?.phone?.includes(digits)) ||
-          r.last_message_text?.toLowerCase().includes(needle)
+          c?.email?.toLowerCase().includes(needle) ||
+          (email ? r.email_last_text : r.last_message_text)?.toLowerCase().includes(needle)
         )
       })
     }
 
-    return { conversations: rows }
+    const sum = (field: string) => (waiting.data ?? []).reduce((n: number, r: any) => n + (r[field] ?? 0), 0)
+    return { conversations: rows, unread: { whatsapp: sum('unread_count'), email: sum('email_unread') } }
   })
 }
 
 /** Start a new chat: resolve or create the contact, then its conversation. */
 export async function POST(request: Request) {
   return withAuth(async ({ supabase, userId }) => {
-    const body = await jsonBody<{ phone?: string; contact_id?: string; name?: string }>(request)
+    const body = await jsonBody<{ phone?: string; email?: string; contact_id?: string; name?: string }>(request)
 
     let contactId = body.contact_id
+
+    if (!contactId && body.email !== undefined) {
+      const email = cleanEmail(body.email)
+      if (!email) badRequest('Enter a valid email address')
+      const contact = (await findContactByEmail(supabase, userId, email)) ??
+        (await findOrCreateEmailContact(supabase, userId, email, { name: body.name?.trim() || null, source: 'manual' }))
+      contactId = contact.id
+    }
 
     if (!contactId) {
       const phone = sanitizePhone(body.phone ?? '')

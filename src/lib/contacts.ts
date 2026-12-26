@@ -79,6 +79,57 @@ export async function findOrCreateContact(
   return { id: created.id, created: true, phone: created.phone }
 }
 
+/**
+ * The contact behind an email address, or null. Several can share one: the
+ * one with an open lead wins, then the one we spoke to last.
+ */
+export async function findContactByEmail(
+  db: DB,
+  userId: string,
+  email: string
+): Promise<{ id: string; name: string | null; phone: string; email: string | null } | null> {
+  const { data, error } = await db
+    .from('contacts')
+    .select('id, name, phone, email')
+    .eq('user_id', userId)
+    .ilike('email', email.replace(/[\\%_]/g, '\\$&'))
+    .order('created_at', { ascending: false })
+    .limit(20)
+  if (error) throw new Error(`contact by email: ${error.message}`)
+  if (!data?.length || data.length === 1) return data?.[0] ?? null
+
+  const ids = data.map((c: any) => c.id)
+  const { data: lead } = await db
+    .from('b2b_leads').select('contact_id').eq('user_id', userId).in('contact_id', ids)
+    .is('closed_at', null).is('duplicate_of', null).order('created_at', { ascending: false }).limit(1).maybeSingle()
+  const { data: last } = lead
+    ? { data: lead }
+    : await db.from('conversations').select('contact_id').eq('user_id', userId).in('contact_id', ids)
+        .order('last_message_at', { ascending: false, nullsFirst: false }).limit(1).maybeSingle()
+  return data.find((c: any) => c.id === last?.contact_id) ?? data[0]
+}
+
+/**
+ * Someone we only know by email. The phone is stored empty, and every
+ * WhatsApp path refuses an empty number, so nothing can go to it by mistake.
+ */
+export async function findOrCreateEmailContact(
+  db: DB,
+  userId: string,
+  email: string,
+  seed: { name?: string | null; source?: string } = {}
+): Promise<{ id: string; name: string | null; phone: string; email: string | null; created: boolean }> {
+  const known = await findContactByEmail(db, userId, email)
+  if (known) return { ...known, created: false }
+  const { data, error } = await db
+    .from('contacts')
+    .insert({ user_id: userId, phone: '', email, name: seed.name ?? null, locale: 'es', source: seed.source ?? 'email' })
+    .select('id, name, phone, email')
+    .single()
+  if (error) throw new Error(`contact by email: ${error.message}`)
+  return { ...data, created: true }
+}
+
 /** One conversation per (tenant, contact) — enforced by a DB unique index too. */
 export async function findOrCreateConversation(
   db: DB,

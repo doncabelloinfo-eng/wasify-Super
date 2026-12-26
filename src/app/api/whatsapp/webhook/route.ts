@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, after } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
 import { configByPhoneNumberId } from '@/lib/whatsapp/graph'
 import { saveInboundMedia } from '@/lib/whatsapp/media'
@@ -8,6 +8,7 @@ import { sanitizePhone } from '@/lib/phone'
 import { bumpConversation, findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
 import { dispatchInbound } from '@/lib/engines/dispatch'
 import { onContactWrote } from '@/lib/b2b/leads'
+import { onWhatsAppUndelivered } from '@/lib/b2b/jobs'
 import type { InboundCtx, InboundMedia } from '@/lib/engines/types'
 import crypto from 'crypto'
 
@@ -186,7 +187,7 @@ async function handleStatuses(db: any, userId: string, statuses: any[]) {
     /* messages — scoped by user_id so one tenant can never touch another's rows */
     const { data: msg } = await db
       .from('messages')
-      .select('id, status')
+      .select('id, status, contact_id, automation')
       .eq('user_id', userId)
       .eq('message_id', wamid)
       .maybeSingle()
@@ -205,6 +206,12 @@ async function handleStatuses(db: any, userId: string, statuses: any[]) {
             : {}),
         })
         .eq('id', msg.id)
+
+      // A B2B message that never arrived goes by email instead. After the
+      // answer to Meta: sending an email must not make it repeat this one.
+      if (next === 'failed' && msg.automation) {
+        after(() => onWhatsAppUndelivered(db, userId, msg, { code: errorCode, error: errorMessage }).catch((e) => console.error('[wa-webhook] email instead', e)))
+      }
     }
 
     /* broadcast recipients */

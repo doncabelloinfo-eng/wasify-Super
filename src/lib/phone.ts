@@ -86,6 +86,16 @@ export function extractShopifyPhone(payload: Record<string, unknown>): string {
   return ''
 }
 
+/** What to call a contact on screen. Someone who only emailed has no number. */
+export function contactLabel(c: { name?: string | null; phone?: string | null; email?: string | null } | null | undefined): string {
+  return c?.name || contactAddress(c) || '—'
+}
+
+/** How to reach them: the number, else the email address. */
+export function contactAddress(c: { phone?: string | null; email?: string | null } | null | undefined): string {
+  return c?.phone ? formatPhone(c.phone) : (c?.email ?? '')
+}
+
 /** Deterministic avatar colour so a contact keeps the same colour everywhere. */
 const AVATAR_COLORS = [
   ['#F0FDF4', '#16A34A'],

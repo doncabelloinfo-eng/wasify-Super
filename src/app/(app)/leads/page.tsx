@@ -6,8 +6,8 @@ import {
   Button, Card, EmptyState, ErrorState, Input, Page, PageHeader, Pill, Select, Table, TableSkeleton, Td, Th, ToastProvider, relTime,
   type PillTone,
 } from '@/components/ui'
-import { SEGMENT_LABEL, STAGES, stageDef, type Segment, type StageKey } from '@/lib/b2b/facts'
-import { formatPhone } from '@/lib/phone'
+import { LEAD_SOURCE, SEGMENT_LABEL, STAGES, stageDef, type Segment, type StageKey } from '@/lib/b2b/facts'
+import { contactAddress, contactLabel } from '@/lib/phone'
 import { LeadPanel } from './LeadPanel'
 import { SetupTab } from './SetupTab'
 
@@ -68,7 +68,7 @@ function LeadsScreen() {
         (!stage || (stage === 'verify' ? l.verification === 'requested' : l.stage === stage)) &&
         (!segment || l.segment === segment) &&
         (!needle ||
-          [l.business_name, l.contacts?.name, l.postal_code].some((v) => v?.toLowerCase().includes(needle)) ||
+          [l.business_name, l.contacts?.name, l.contacts?.email, l.postal_code].some((v) => v?.toLowerCase().includes(needle)) ||
           (digits.length >= 3 && l.contacts?.phone?.includes(digits)))
     )
   }, [leads, stage, segment, search])
@@ -102,7 +102,7 @@ function LeadsScreen() {
           )}
 
           <div className="mb-3.5 flex flex-wrap items-end gap-2.5">
-            <Input className="min-w-[260px] flex-1" placeholder="Search business, name, phone or postal code" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search leads" />
+            <Input className="min-w-[260px] flex-1" placeholder="Search business, name, phone, email or postal code" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search leads" />
             <Select className="min-w-[140px] flex-1 sm:max-w-[190px]" value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Stage">
               <option value="">All stages</option>
               <option value="verify">Waiting for verification</option>
@@ -135,10 +135,10 @@ function LeadsScreen() {
                     <tr key={l.id} className="cursor-pointer" onClick={() => go({ id: l.id })}>
                       <Td>
                         <button className="cursor-pointer border-0 bg-transparent p-0 text-left text-[13px] font-semibold" onClick={() => go({ id: l.id })}>
-                          {l.business_name || l.contacts?.name || (l.contacts?.phone ? formatPhone(l.contacts.phone) : 'No name')}
+                          {l.business_name || contactLabel(l.contacts)}
                         </button>
                         <div className="text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
-                          {[l.business_name && l.contacts?.name, l.contacts?.phone && formatPhone(l.contacts.phone)].filter(Boolean).join(' · ') || 'No phone'}
+                          {[l.business_name && l.contacts?.name, contactAddress(l.contacts)].filter(Boolean).join(' · ') || 'No phone or email'}
                         </div>
                       </Td>
                       <Td>{l.segment ? SEGMENT_LABEL[l.segment as Segment] : '—'}</Td>
@@ -150,7 +150,7 @@ function LeadsScreen() {
                           : l.verification === 'rejected' ? <Pill>Rejected</Pill> : '—'}
                       </Td>
                       <Td style={{ color: 'var(--w-muted)', fontSize: 12 }}>
-                        {l.is_test ? <Pill tone="blue">Test</Pill> : l.campaign_name || l.form_name || (l.source === 'whatsapp' ? 'WhatsApp' : 'Meta form')}
+                        {l.is_test ? <Pill tone="blue">Test</Pill> : l.campaign_name || l.form_name || (LEAD_SOURCE[l.source]?.short ?? 'Meta form')}
                       </Td>
                       <Td align="right" style={{ color: 'var(--w-muted)', fontSize: 12 }}>{relTime(l.created_at)}</Td>
                     </tr>

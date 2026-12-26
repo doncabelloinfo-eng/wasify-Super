@@ -12,7 +12,7 @@ export async function GET() {
       supabase.from('chatbot_faqs').select('*').order('used_count', { ascending: false }),
       supabase
         .from('chatbot_handoffs')
-        .select('*, contacts:contact_id (name, phone)')
+        .select('*, contacts:contact_id (name, phone, email)')
         .order('created_at', { ascending: false })
         .limit(20),
     ])

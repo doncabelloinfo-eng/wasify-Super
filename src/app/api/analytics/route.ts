@@ -17,8 +17,8 @@ export async function GET(request: Request) {
 
     const [messagesRes, prevMessagesRes, ordersRes, contactsRes, codRes, recoveryRes, flowsRes, broadcastsRes, agentsRes, convRes] =
       await Promise.all([
-        supabase.from('messages').select('id, sender_type, status, created_at, conversation_id, contact_id, pricing_cost').gte('created_at', from),
-        supabase.from('messages').select('id, sender_type, status').gte('created_at', prevFrom).lt('created_at', from),
+        supabase.from('messages').select('id, sender_type, status, created_at, conversation_id, contact_id, pricing_cost').eq('channel', 'whatsapp').gte('created_at', from),
+        supabase.from('messages').select('id, sender_type, status').eq('channel', 'whatsapp').gte('created_at', prevFrom).lt('created_at', from),
         supabase.from('shopify_orders').select('id, contact_id, total_price, currency, shopify_created_at, cancelled_at'),
         supabase.from('contacts').select('id, created_at, orders_count, lifetime_spent, rfm_segment, opt_in_status'),
         supabase.from('cod_confirmations').select('status, created_at').gte('created_at', from),

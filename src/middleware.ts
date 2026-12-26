@@ -11,6 +11,8 @@ const PUBLIC_PAGES = ['/login', '/signup', '/auth/callback', '/forgot-password',
 const PUBLIC_APIS = [
   '/api/whatsapp/webhook',
   '/api/meta/webhook',
+  '/api/email/webhook', // Resend — signed with its own secret
+  '/api/email/unsubscribe', // opened from an email, without a session
   '/api/shopify/webhook',
   '/api/shopify/connect',
   '/api/shopify/callback',

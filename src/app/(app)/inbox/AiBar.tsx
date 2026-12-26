@@ -20,12 +20,14 @@ type State = {
  */
 export function AiBar({
   conversationId,
+  channel,
   refreshKey,
   onUse,
   onSent,
   onToast,
 }: {
   conversationId: string
+  channel: 'whatsapp' | 'email'
   /** Changes whenever the thread does, so the bar never describes an old chat. */
   refreshKey: number
   onUse: (text: string) => void
@@ -37,13 +39,13 @@ export function AiBar({
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/conversations/${conversationId}/ai`, { cache: 'no-store' })
+    const res = await fetch(`/api/conversations/${conversationId}/ai?channel=${channel}`, { cache: 'no-store' })
     if (res.ok) setState(await res.json())
-  }, [conversationId])
+  }, [conversationId, channel])
 
   useEffect(() => {
     setState(null)
-  }, [conversationId])
+  }, [conversationId, channel])
 
   useEffect(() => {
     load()
@@ -113,7 +115,7 @@ export function AiBar({
         {state.enabled && (
           <Toggle checked={state.active} onChange={setActive} label={state.active ? 'AI on in this chat' : 'AI off in this chat'} />
         )}
-        {state.enabled && state.active && state.mode === 'draft' && <Pill tone="blue">Drafts only</Pill>}
+        {state.enabled && state.active && (state.mode === 'draft' || channel === 'email') && <Pill tone="blue">Drafts only</Pill>}
         {state.lead && (
           <Link href={`/leads?id=${state.lead.id}`} className="ml-auto text-[12px] font-semibold no-underline" style={{ color: '#16A34A' }}>
             Open lead ›
@@ -149,7 +151,7 @@ export function AiBar({
             aria-label="AI draft"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            rows={3}
+            rows={channel === 'email' ? 7 : 3}
             className="w-full resize-y rounded-lg border px-2.5 py-2 text-[13px] outline-none"
             style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
           />

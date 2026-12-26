@@ -7,7 +7,7 @@ import {
 } from '@/components/ui'
 import { Funnel } from '@/components/charts'
 import { IconPipelines, IconPlus, IconTrash } from '@/components/icons'
-import { avatarColors, initialsOf } from '@/lib/phone'
+import { avatarColors, contactLabel, initialsOf } from '@/lib/phone'
 
 export default function PipelinesPage() {
   return (
@@ -240,7 +240,7 @@ function PipelinesScreen() {
                                   {initialsOf(d.contacts.name, d.contacts.phone)}
                                 </span>
                                 <span className="truncate text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
-                                  {d.contacts.name || `+${d.contacts.phone}`}
+                                  {contactLabel(d.contacts)}
                                 </span>
                               </div>
                             )}
@@ -287,7 +287,7 @@ function PipelinesScreen() {
                     {deals.map((d: any) => (
                       <tr key={d.id} className="cursor-pointer" onClick={() => setDealModal(d)}>
                         <Td className="font-medium">{d.title}</Td>
-                        <Td>{d.contacts?.name || (d.contacts ? `+${d.contacts.phone}` : '—')}</Td>
+                        <Td>{contactLabel(d.contacts)}</Td>
                         <Td>
                           <Pill tone="blue">{stages.find((s: any) => s.id === d.stage_id)?.name ?? '—'}</Pill>
                         </Td>
@@ -446,7 +446,7 @@ function DealModal({
           <option value="">No contact linked</option>
           {contacts.map((c) => (
             <option key={c.id} value={c.id}>
-              {c.name || `+${c.phone}`}
+              {contactLabel(c)}
             </option>
           ))}
         </Select>

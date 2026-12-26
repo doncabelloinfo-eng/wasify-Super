@@ -87,6 +87,10 @@ export interface Conversation {
   last_message_at: string | null
   last_inbound_at: string | null
   unread_count: number
+  email_last_text: string | null
+  email_last_at: string | null
+  email_last_inbound_at: string | null
+  email_unread: number
   created_at: string
   updated_at: string
 }
@@ -108,6 +112,9 @@ export interface Message {
   reply_to_message_id: string | null
   interactive_reply_id: string | null
   template_name: string | null
+  channel: 'whatsapp' | 'email'
+  automation: string | null
+  email_subject: string | null
   status: MessageStatus
   error_message: string | null
   is_internal_note: boolean

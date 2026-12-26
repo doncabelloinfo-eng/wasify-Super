@@ -1693,7 +1693,7 @@ create table if not exists public.b2b_leads (
   contact_id             uuid references public.contacts(id) on delete set null,
   deal_id                uuid references public.deals(id) on delete set null,
   duplicate_of           uuid references public.b2b_leads(id) on delete set null,
-  source                 text not null default 'meta_form',   -- meta_form | whatsapp | manual
+  source                 text not null default 'meta_form',   -- meta_form | whatsapp | email | shopify | manual
   is_test                boolean not null default false,
 
   meta_lead_id           text,
@@ -1827,10 +1827,66 @@ alter table public.chatbot_handoffs add column if not exists resolved_at timesta
 -- store connection stays, because leads still become Shopify customers.
 alter table public.shopify_config add column if not exists consumer_import_enabled boolean not null default true;
 
+-- Email (Resend). Same rule as above: nothing sends until it is switched on.
+alter table public.b2b_config add column if not exists email_enabled          boolean not null default false;
+alter table public.b2b_config add column if not exists email_fallback_enabled boolean not null default false;
+alter table public.b2b_config add column if not exists email_from_name        text;
+alter table public.b2b_config add column if not exists email_address          text;
+alter table public.b2b_config add column if not exists email_api_key          text;   -- encrypted
+alter table public.b2b_config add column if not exists email_webhook_secret   text;   -- encrypted
+-- A company account request in Shopify for every new business lead.
+alter table public.b2b_config add column if not exists company_request_enabled boolean not null default false;
+
+alter table public.b2b_leads  add column if not exists account_active_at timestamptz;
+
+-- One conversation per contact, two inboxes. The WhatsApp columns keep their
+-- meaning: an email must never move the 24-hour window.
+alter table public.conversations add column if not exists email_last_text       text;
+alter table public.conversations add column if not exists email_last_at         timestamptz;
+alter table public.conversations add column if not exists email_last_inbound_at timestamptz;
+alter table public.conversations add column if not exists email_unread          integer not null default 0;
+
+alter table public.messages   add column if not exists automation    text;            -- which flow sent it
+alter table public.messages   add column if not exists email_subject text;
+alter table public.messages   add column if not exists email_meta    jsonb;           -- from, to, rfc_id, full
+create index if not exists messages_email_idx on public.messages(user_id, created_at desc) where channel = 'email';
+alter table public.ai_replies add column if not exists channel text not null default 'whatsapp';
+
+-- Addresses that bounced, complained or unsubscribed. Survives a data wipe,
+-- like suppression_list does for phone numbers.
+create table if not exists public.email_suppressions (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     uuid not null references auth.users(id) on delete cascade,
+  email       text not null,                                -- lower case
+  reason      text not null,                                -- bounce | complaint | unsubscribe | stop
+  detail      text,
+  created_at  timestamptz not null default now(),
+  unique (user_id, email)
+);
+
+-- Orders of B2B leads only. Consumer orders are never written here.
+create table if not exists public.b2b_orders (
+  id               uuid primary key default gen_random_uuid(),
+  user_id          uuid not null references auth.users(id) on delete cascade,
+  lead_id          uuid not null references public.b2b_leads(id) on delete cascade,
+  shopify_order_id text not null,
+  order_number     text,
+  total            numeric(12,2) not null default 0,        -- 0 = the free kit
+  currency         text,
+  paid_at          timestamptz,
+  cancelled_at     timestamptz,
+  tracking_url     text,
+  shipped_at       timestamptz,
+  ordered_at       timestamptz not null default now(),
+  created_at       timestamptz not null default now(),
+  unique (user_id, shopify_order_id)
+);
+create index if not exists b2b_orders_lead_idx on public.b2b_orders(lead_id, ordered_at desc);
+
 do $$
 declare t text;
 begin
-  foreach t in array array['b2b_config','b2b_leads','b2b_jobs','b2b_products','ai_replies']
+  foreach t in array array['b2b_config','b2b_leads','b2b_jobs','b2b_products','ai_replies','email_suppressions','b2b_orders']
   loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists tenant_all on public.%I', t);

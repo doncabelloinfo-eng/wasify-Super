@@ -31,7 +31,7 @@ export async function alertOwner(
 export async function openHandoff(
   db: any,
   userId: string,
-  h: { conversationId: string; contactId: string; who: string; reason: string; summary: string; suggestedReply: string | null }
+  h: { conversationId: string; contactId: string; who: string; reason: string; summary: string; suggestedReply: string | null; channel?: 'whatsapp' | 'email' }
 ): Promise<void> {
   // AI off for this chat first: whatever fails below, it must not keep talking.
   await db.from('conversations').update({ ai_paused: true }).eq('id', h.conversationId).eq('user_id', userId)
@@ -49,7 +49,7 @@ export async function openHandoff(
     suggested_reply: h.suggestedReply,
   })
   if (error) console.error('[handoff] could not be recorded', error.message)
-  await alertOwner(db, userId, { who: h.who, reason: h.reason, summary: h.summary, link: `/inbox?c=${h.conversationId}` })
+  await alertOwner(db, userId, { who: h.who, reason: h.reason, summary: h.summary, link: `/inbox?c=${h.conversationId}${h.channel === 'email' ? '&ch=email' : ''}` })
 }
 
 /**

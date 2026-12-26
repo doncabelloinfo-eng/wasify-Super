@@ -4,7 +4,7 @@ import { normalize } from '@/lib/engines/types'
 import { optOutContact } from '@/lib/engines/recovery'
 import { OFFER, type Segment } from '@/lib/b2b/facts'
 import { spanishPostalCode } from '@/lib/b2b/form'
-import { ensureLeadForContact, refreshZone, setSegment } from '@/lib/b2b/leads'
+import { ensureLeadForContact, refreshZone, requestCompany, setSegment } from '@/lib/b2b/leads'
 import { checkZone } from '@/lib/b2b/shopify'
 
 /** The only things the agent can do. Nothing here can approve, sell or pay. */
@@ -103,12 +103,13 @@ export type ToolState = {
   amounts: number[]
   handoff: { reason: string; summary: string; suggestedReply: string } | null
   optedOut: boolean
+  channel?: 'whatsapp' | 'email'
   used: string[]
 }
 
 /** A consumer asking about a parcel never becomes a B2B lead; a business does. */
 async function leadOf(state: ToolState) {
-  state.lead ??= await ensureLeadForContact(state.db, state.userId, state.contact)
+  state.lead ??= await ensureLeadForContact(state.db, state.userId, state.contact, state.channel)
   return state.lead
 }
 
@@ -131,7 +132,7 @@ export async function runTool(state: ToolState, name: string, raw: unknown): Pro
       return { ok: true }
     case 'opt_out': {
       const quote = str(input.quote, 200) ?? ''
-      await optOutContact(state.db, state.userId, { contactId: state.contact.id, phone: state.contact.phone, keyword: 'ai', quote })
+      await optOutContact(state.db, state.userId, { contactId: state.contact.id, phone: state.contact.phone, keyword: 'ai', quote, source: state.channel })
       state.optedOut = true
       return { ok: true }
     }
@@ -195,6 +196,8 @@ async function updateContact(state: ToolState, input: Record<string, unknown>) {
     saved.push('segment')
   }
   if (leadPatch.postal_code) await refreshZone(db, lead)
+  // Name and email are now both here: the account request can go to Shopify.
+  if (lead && contact.email && (contactPatch.email || leadPatch.business_name)) await requestCompany(db, lead)
 
   saved.push(...Object.keys(contactPatch).filter((k) => k !== 'chat_summary_at'), ...Object.keys(leadPatch))
   return { saved: [...new Set(saved)], ...(rejected.length ? { rejected } : {}) }
@@ -249,6 +252,6 @@ async function requestVerification(state: ToolState, input: Record<string, unkno
     .eq('id', lead.id).eq('user_id', state.userId)
   if (error) return { error: 'no se ha podido guardar; pasa el chat a una persona' }
   Object.assign(lead, { verification: 'requested', verification_note: note, verification_media: media })
-  await notify(db, state.userId, 'warning', `Verification waiting: ${lead.business_name || state.contact.name || `+${state.contact.phone}`}. ${note}`, `/leads?id=${lead.id}`)
+  await notify(db, state.userId, 'warning', `Verification waiting: ${lead.business_name || state.contact.name || (state.contact.phone ? `+${state.contact.phone}` : state.contact.email)}. ${note}`, `/leads?id=${lead.id}`)
   return { ok: true, note: 'enviado; lo revisa una persona' }
 }

@@ -22,14 +22,15 @@ import { bisTags } from '@/lib/flow/stock-alerts'
  */
 export async function upsertShopifyCustomer(
   shop: string,
-  person: { email?: string | null; phone: string; name?: string | null; tags: string[] }
+  person: { email?: string | null; phone: string | null; name?: string | null; tags: string[] }
 ): Promise<{ ok: boolean; id?: string; error?: string }> {
   try {
     const config = await configByStoreDomain(shop)
     if (!config) return { ok: false, error: `No connected store for ${shop}` }
 
-    const e164 = `+${person.phone}`
+    const e164 = person.phone ? `+${person.phone}` : null
     const email = (person.email ?? '').trim().toLowerCase()
+    if (!e164 && !email) return { ok: false, error: 'no phone number and no email' }
 
     /* ------------------------------ find ------------------------------ */
     // Email first — it is the stabler identifier in Shopify — then phone.
@@ -61,7 +62,7 @@ export async function upsertShopifyCustomer(
         {
           input: {
             ...(email ? { email } : {}),
-            phone: e164,
+            ...(e164 ? { phone: e164 } : {}),
             ...(person.name?.trim() ? { firstName: person.name.trim() } : {}),
           },
         }
@@ -92,7 +93,7 @@ export async function upsertShopifyCustomer(
           }
         }
       }
-    } else if (!existingPhone) {
+    } else if (!existingPhone && e164) {
       // Existing record found by email but with no phone — add it. If the
       // phone is taken elsewhere this errors; log and keep going, the tag
       // still matters more than the field.

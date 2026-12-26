@@ -1,10 +1,11 @@
-import { findOrCreateContact, isSuppressed, logActivity, notify } from '@/lib/contacts'
+import { findOrCreateContact, findOrCreateEmailContact, isSuppressed, logActivity, notify } from '@/lib/contacts'
+import { cleanEmail } from '@/lib/email/text'
 import { graphFetch } from '@/lib/whatsapp/graph'
 import { getB2bConfig, secretOf, type B2bConfig } from './config'
 import { SEGMENT_LABEL, type Segment } from './facts'
 import { parseMetaLead, type MetaLead } from './form'
 import { alertOwner } from './handoff'
-import { cancelJobs, enqueueJob, runDueJobs } from './jobs'
+import { cancelJobs, canEmailLead, enqueueJob, runDueJobs } from './jobs'
 import { checkZone } from './shopify'
 import { ensureB2bPipeline, moveLead } from './stages'
 
@@ -143,10 +144,11 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
     return
   }
 
-  if (p.phone) {
-    const contact = await findOrCreateContact(db, userId, p.phone, {
-      name: p.name, email: p.email, locale: 'es', country: 'ES', source: 'meta_lead',
-    })
+  const email = cleanEmail(p.email)
+  if (p.phone || email) {
+    const contact = p.phone
+      ? await findOrCreateContact(db, userId, p.phone, { name: p.name, email, locale: 'es', country: 'ES', source: 'meta_lead' })
+      : await findOrCreateEmailContact(db, userId, email!, { name: p.name, source: 'meta_lead' })
     if (!contact) throw new Error('the contact could not be saved')
 
     const { data: saved } = await db.from('contacts').select('company, postcode').eq('id', contact.id).maybeSingle()
@@ -167,6 +169,7 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
       }
       if (Object.keys(fill).length) await db.from('b2b_leads').update(fill).eq('id', open.id)
       if (!open.segment && lead.segment) await setSegment(db, open, lead.segment)
+      await requestCompany(db, { ...open, ...fill })
       await recordConsent(db, lead, contact)
       await notify(db, userId, 'info', `${who} sent the form again. It was added to the lead you already have.`, `/leads?id=${open.id}`)
       return
@@ -198,15 +201,20 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
 
   // The first message goes before the alert, so an alert that is slow or
   // fails cannot eat into the one minute.
-  const blocked = p.phone ? await isSuppressed(db, userId, p.phone) : true
+  const { data: saved } = lead.contact_id ? await db.from('contacts').select('phone, email').eq('id', lead.contact_id).maybeSingle() : { data: null }
+  const first = lead.segment === 'DIS' ? 'W1' : 'M1'
   let note = ''
-  if (!lead.contact_id) note = 'No valid phone number — contact them by email.'
-  else if (blocked) note = 'This number said STOP before, so nothing was sent.'
+  if (!saved?.phone && !(await canEmailLead(db, lead, saved?.email))) {
+    note = saved?.email ? 'No valid phone number. Contact them by email.' : 'No valid phone number and no email.'
+  } else if (saved.phone && (await isSuppressed(db, userId, saved.phone))) note = 'This number said STOP before, so nothing was sent.'
   else {
-    await enqueueJob(db, lead, lead.segment === 'DIS' ? 'W1' : 'M1', { held: !config.first_message_enabled })
+    await enqueueJob(db, lead, saved.phone ? first : `E:${first}`, { held: !config.first_message_enabled })
     if (!config.first_message_enabled) note = 'The first message is switched off, so nothing was sent.'
+    else if (!saved.phone) note = 'No valid phone number, so the first message went by email.'
   }
   await runDueJobs(db, { leadId: lead.id })
+  // After the message on purpose: Shopify may be slow, the lead is waiting.
+  await requestCompany(db, lead)
 
   if (lead.segment === 'DIS') {
     await db.from('deals')
@@ -219,6 +227,24 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
     })
   } else {
     await notify(db, userId, note ? 'warning' : 'success', `New B2B lead: ${who}${lead.segment ? ` (${SEGMENT_LABEL[lead.segment as Segment]})` : ''}. ${note}`.trim(), link)
+  }
+}
+
+/**
+ * Ask Shopify for the company account as soon as we know enough. Queued once
+ * per lead; without an email it waits until somebody has it.
+ */
+export async function requestCompany(db: any, lead: any) {
+  if (lead.is_test || lead.shopify_company_id || !lead.contact_id || !(lead.business_name || lead.segment)) return
+  try {
+    const config = await getB2bConfig(db, lead.user_id)
+    if (!config.company_request_enabled) return
+    const { data: contact } = await db.from('contacts').select('email').eq('id', lead.contact_id).maybeSingle()
+    if (!cleanEmail(contact?.email)) return
+    if (await enqueueJob(db, lead, 'SHOPIFY_REQUEST')) await runDueJobs(db, { leadId: lead.id })
+  } catch (e) {
+    // The lead and its message matter more; the button in the lead is still there.
+    console.error('[leads] company request not queued', e)
   }
 }
 
@@ -238,7 +264,7 @@ async function recordConsent(db: any, lead: any, contact: { id: string; phone: s
   if (error) console.error('[leads] consent not recorded', error.message)
 }
 
-async function attachDeal(db: any, lead: any, title: string) {
+export async function attachDeal(db: any, lead: any, title: string) {
   if (lead.deal_id) return
   const { pipelineId, stages } = await ensureB2bPipeline(db, lead.user_id)
   const { data, error } = await db
@@ -263,17 +289,18 @@ export async function leadForContact(db: any, userId: string, contactId: string)
   return rows.find((l: any) => !l.closed_at) ?? rows.find((l: any) => l.stage === 'sin_respuesta') ?? rows[0] ?? null
 }
 
-/** Someone who wrote on WhatsApp without filling in a form. */
+/** Someone who wrote to us without filling in a form. */
 export async function ensureLeadForContact(
   db: any,
   userId: string,
-  contact: { id: string; name?: string | null; phone?: string }
+  contact: { id: string; name?: string | null; phone?: string },
+  source: 'whatsapp' | 'email' = 'whatsapp'
 ): Promise<any> {
   const existing = await leadForContact(db, userId, contact.id)
   if (existing) return existing
   const { data, error } = await db
     .from('b2b_leads')
-    .insert({ user_id: userId, contact_id: contact.id, source: 'whatsapp', stage: 'contactado', submitted_at: new Date().toISOString() })
+    .insert({ user_id: userId, contact_id: contact.id, source, stage: 'contactado', submitted_at: new Date().toISOString() })
     .select('*')
     .single()
   if (error) {
@@ -281,7 +308,7 @@ export async function ensureLeadForContact(
     if (raced) return raced
     throw new Error(`lead: ${error.message}`)
   }
-  await attachDeal(db, data, contact.name || `+${contact.phone ?? ''}`)
+  await attachDeal(db, data, contact.name || (contact.phone ? `+${contact.phone}` : 'Contacto por email'))
   return data
 }
 

@@ -16,6 +16,14 @@ export const SEGMENT_LABEL: Record<Segment, string> = {
   DIS: 'Distribuidor',
 }
 
+/** Where a lead that did not fill in the Meta form came from. */
+export const LEAD_SOURCE: Record<string, { short: string; long: string }> = {
+  meta_form: { short: 'Meta form', long: 'Meta form' },
+  whatsapp: { short: 'WhatsApp', long: 'Wrote on WhatsApp' },
+  email: { short: 'Email', long: 'Wrote by email' },
+  shopify: { short: 'Website', long: 'Asked for a wholesale account on the website' },
+}
+
 export const OFFER = {
   kitItems: 5,
   kitMaxValue: 70,
@@ -70,7 +78,7 @@ export const CLOSED_STAGES: StageKey[] = ['no_cualificado', 'sin_respuesta']
 /* Messages                                                            */
 /* ------------------------------------------------------------------ */
 
-export type MessageKind = 'M1' | 'M2' | 'M3' | 'M4' | 'M5' | 'M6' | 'M7' | 'M8' | 'M8B' | 'W1' | 'W2'
+export type MessageKind = 'M1' | 'M2' | 'M3' | 'M4' | 'M5' | 'M6' | 'M7' | 'M8' | 'M8B' | 'M9' | 'M10' | 'W1' | 'W2'
 
 type LeadVars = { name: string; business: string; tracking: string }
 
@@ -78,6 +86,8 @@ export type MessageDef = {
   /** Meta template name, or null when it is only ever sent as free text. */
   template: string | null
   category: 'UTILITY' | 'MARKETING'
+  /** Subject line when it goes by email. The words are the same on both. */
+  subject: string
   body: string
   vars: Array<keyof LeadVars>
   samples: string[]
@@ -91,6 +101,7 @@ export type MessageDef = {
  */
 export const MESSAGES: Record<string, MessageDef> = {
   M1: {
+    subject: 'Tu solicitud del kit gratis de Don Cabello',
     template: 'b2b_m1_bienvenida',
     category: 'UTILITY',
     body: 'Hola {{1}}, soy el asistente virtual de Don Cabello. Hemos recibido tu solicitud del kit gratis para {{2}}. Para verificarlo, ¿nos envías una foto del local o tu ficha de Google Maps?',
@@ -98,6 +109,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     samples: ['María', 'Peluquería María'],
   },
   M2: {
+    subject: 'Tu kit gratis sigue pendiente',
     template: 'b2b_m2_recordatorio',
     category: 'UTILITY',
     body: 'Hola {{1}}, tu kit gratis de 5 productos sigue pendiente de verificación. Con una foto de tu negocio lo dejamos listo.',
@@ -106,6 +118,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     nudge: true,
   },
   M3: {
+    subject: 'Cerramos tu solicitud del kit por ahora',
     template: 'b2b_m3_cierre',
     category: 'UTILITY',
     body: 'Hola {{1}}, cerramos tu solicitud por ahora. Si todavía quieres el kit para {{2}}, respóndenos aquí y la reabrimos.',
@@ -114,6 +127,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     nudge: true,
   },
   M4: {
+    subject: 'Negocio verificado: elige los productos de tu kit',
     // Approval can come days after their last message, when only a template gets through.
     template: 'b2b_m4_verificado',
     category: 'UTILITY',
@@ -122,6 +136,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     samples: [],
   },
   M5: {
+    subject: 'Tu kit va en camino',
     template: 'b2b_m5_kit_enviado',
     category: 'UTILITY',
     body: 'Tu kit ya va en camino. Seguimiento: {{1}} Si necesitas algo, escríbenos por aquí.',
@@ -129,6 +144,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     samples: ['https://www.correos.es/seguimiento'],
   },
   M6_SAL: {
+    subject: '¿Qué tal los productos en el salón?',
     template: 'b2b_m6_opinion_salon',
     category: 'MARKETING',
     body: 'Hola {{1}}, ¿ya habéis probado los productos en el salón? ¿Cuál os ha gustado más?',
@@ -136,6 +152,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     samples: ['María'],
   },
   M6_TIE: {
+    subject: '¿Qué te han parecido los productos?',
     template: 'b2b_m6_opinion_tienda',
     category: 'MARKETING',
     body: 'Hola {{1}}, ¿ya habéis visto los productos? ¿Cuáles encajan mejor en tu tienda?',
@@ -143,6 +160,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     samples: ['María'],
   },
   M7: {
+    subject: 'Tu primer pedido con un 60% de descuento',
     template: 'b2b_m7_primer_pedido',
     category: 'MARKETING',
     body: `En tu primer pedido tienes un 60% de descuento en todo el catálogo, sin mínimo ni máximo. Abre tu cuenta mayorista aquí: ${OFFER.accountUrl}. Después dinos qué productos quieres y te preparamos el pedido.`,
@@ -150,6 +168,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     samples: [],
   },
   M8: {
+    subject: 'Publicamos tu negocio en el mapa oficial',
     template: 'b2b_m8_alta_mapa',
     category: 'UTILITY',
     body: `¡Gracias por tu primer pedido! Rellena esta ficha y publicamos tu negocio en el mapa oficial: ${OFFER.mapUrl}. Si tienes dudas, escríbenos por aquí.`,
@@ -157,13 +176,41 @@ export const MESSAGES: Record<string, MessageDef> = {
     samples: [],
   },
   M8B: {
+    subject: 'Gracias por tu primer pedido',
     template: 'b2b_m8b_lista_espera',
     category: 'UTILITY',
     body: '¡Gracias por tu primer pedido! En tu código postal ya hay un punto oficial en el mapa, así que te apuntamos en la lista de espera. Tus condiciones de compra son las mismas.',
     vars: [],
     samples: [],
   },
+  M9: {
+    // Replaces M7 once the account is open: the same offer, without asking
+    // them to open what they already have.
+    template: 'b2b_m9_cuenta_activa',
+    category: 'MARKETING',
+    subject: 'Tu cuenta mayorista ya está activa',
+    body: 'Hola {{1}}, la cuenta mayorista de {{2}} ya está activa. En tu primer pedido tienes un 60% de descuento en todo el catálogo, sin mínimo ni máximo. Dinos qué productos quieres y te preparamos el pedido.',
+    vars: ['name', 'business'],
+    samples: ['María', 'Peluquería María'],
+  },
+  M9_DIS: {
+    template: 'b2b_m9_cuenta_distribuidor',
+    category: 'UTILITY',
+    subject: 'Tu cuenta de distribuidor ya está activa',
+    body: 'Hola {{1}}, la cuenta de distribuidor de {{2}} ya está activa. Si necesitas algo, escríbenos por aquí.',
+    vars: ['name', 'business'],
+    samples: ['Carlos', 'Distribuciones Carlos'],
+  },
+  M10: {
+    template: 'b2b_m10_reposicion',
+    category: 'MARKETING',
+    subject: '¿Te preparamos una reposición?',
+    body: 'Hola {{1}}, hace un mes de tu último pedido. ¿Te preparamos una reposición para {{2}}? Dinos qué productos necesitas y te lo dejamos listo.',
+    vars: ['name', 'business'],
+    samples: ['María', 'Peluquería María'],
+  },
   W1: {
+    subject: 'Tu interés en distribuir Don Cabello',
     template: 'b2b_w1_distribuidor',
     category: 'UTILITY',
     body: 'Hola {{1}}, soy el asistente virtual de Don Cabello. Gracias por tu interés en distribuir la marca. ¿Qué día te viene bien una llamada corta para conocer {{2}} y tu zona de trabajo?',
@@ -171,6 +218,7 @@ export const MESSAGES: Record<string, MessageDef> = {
     samples: ['Carlos', 'Distribuciones Carlos'],
   },
   W2: {
+    subject: 'Información de la gama Don Cabello',
     template: 'b2b_w2_distribuidor',
     category: 'UTILITY',
     body: 'Hola {{1}}, ¿prefieres que te enviemos primero información de la gama por aquí?',
@@ -188,11 +236,30 @@ export const ALERT_TEMPLATE = {
   samples: ['Peluquería María', 'pide una llamada', 'Quiere hablar de precios'],
 }
 
-/** M6 is worded per segment; every other kind is its own definition. */
-export function messageFor(kind: string, segment: Segment | null): MessageDef | null {
-  if (kind === 'M6') return MESSAGES[segment === 'TIE' ? 'M6_TIE' : 'M6_SAL']
-  return MESSAGES[kind] ?? null
+/**
+ * A queued message is named "M1", "E:M1" when it goes by email, and
+ * "M10:<order>" when it can happen more than once in a lead's life.
+ */
+export const baseKind = (kind: string) => kind.replace(/^E:/, '').split(':')[0]
+export const isEmailKind = (kind: string) => kind.startsWith('E:')
+
+const KIND_TITLE: Record<string, string> = {
+  M1: 'Welcome', M2: 'Reminder', M3: 'Closing', M4: 'Verified', M5: 'Kit sent', M6: 'Opinion', M7: 'First order offer',
+  M8: 'Map listing', M8B: 'Waiting list', M9: 'Account active', M10: 'Reorder', W1: 'Distributor welcome', W2: 'Distributor reminder',
 }
+/** "E:M1" → "M1 Welcome", for the team's screens. */
+export const kindTitle = (kind: string) => [baseKind(kind), KIND_TITLE[baseKind(kind)]].filter(Boolean).join(' ')
+
+/** M6 and M9 are worded per segment; every other kind is its own definition. */
+export function messageFor(kind: string, segment: Segment | null): MessageDef | null {
+  const base = baseKind(kind)
+  if (base === 'M6') return MESSAGES[segment === 'TIE' ? 'M6_TIE' : 'M6_SAL']
+  if (base === 'M9') return MESSAGES[segment === 'DIS' ? 'M9_DIS' : 'M9']
+  return MESSAGES[base] ?? null
+}
+
+/** The email version: the approved words, plus how to answer and who writes. */
+export const emailBody = (text: string) => `${text}\n\nPuedes responder directamente a este email.\n\nEquipo Don Cabello`
 
 /** Values for {{1}}, {{2}}… Meta rejects an empty one, so each has a fallback. */
 export function messageVars(

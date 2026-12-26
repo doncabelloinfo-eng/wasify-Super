@@ -78,8 +78,8 @@ export function AppShell({ ctx, children }: { ctx: ShellContext; children: React
     const sb = supabaseBrowser()
 
     const refreshUnread = async () => {
-      const { data } = await sb.from('conversations').select('unread_count')
-      setUnread((data ?? []).reduce((sum: number, r: any) => sum + (r.unread_count ?? 0), 0))
+      const { data } = await sb.from('conversations').select('unread_count, email_unread')
+      setUnread((data ?? []).reduce((sum: number, r: any) => sum + (r.unread_count ?? 0) + (r.email_unread ?? 0), 0))
     }
 
     const channel = sb

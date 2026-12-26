@@ -1256,6 +1256,8 @@ describe('Shopify scopes', () => {
     'checkouts/update': 'read_orders',
     'fulfillments/create': 'read_fulfillments',
     'fulfillments/update': 'read_fulfillments',
+    'company_contacts/create': 'read_customers',
+    'company_contact_roles/assign': 'read_customers',
     'app/uninstalled': null, // no scope required
   }
 

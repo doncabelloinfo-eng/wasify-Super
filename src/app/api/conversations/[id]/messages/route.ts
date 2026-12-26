@@ -9,23 +9,26 @@ import { templateShape, paramMismatch, explainMetaError } from '@/lib/whatsapp/t
 import { canSendFreeText } from '@/lib/window'
 import { bumpConversation } from '@/lib/contacts'
 import { personTookOver } from '@/lib/b2b/handoff'
+import { sendEmail } from '@/lib/email/store'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 type Params = { params: Promise<{ id: string }> }
 
-/** Thread messages, oldest first. */
+/** Thread messages of one channel, oldest first. Internal notes belong to both. */
 export async function GET(request: Request, { params }: Params) {
   const { id } = await params
   return withAuth(async ({ supabase }) => {
     const url = new URL(request.url)
     const limit = Math.min(500, Number(url.searchParams.get('limit') ?? 200))
 
+    const channel = url.searchParams.get('channel') === 'email' ? 'email' : 'whatsapp'
     const { data, error } = await supabase
       .from('messages')
       .select('*')
       .eq('conversation_id', id)
+      .or(`channel.eq.${channel},is_internal_note.eq.true`)
       .order('created_at', { ascending: false })
       .order('received_at', { ascending: false })
       .limit(limit)
@@ -46,8 +49,11 @@ export async function POST(request: Request, { params }: Params) {
 
   return withAuth(async ({ supabase, userId }) => {
     const body = await jsonBody<{
-      kind?: 'text' | 'template' | 'note'
+      kind?: 'text' | 'template' | 'note' | 'email'
       body?: string
+      subject?: string
+      /** The same for every try at one email, so a repeat cannot send it twice. */
+      request_id?: string
       template_name?: string
       template_language?: string
       variables?: string[]
@@ -60,7 +66,7 @@ export async function POST(request: Request, { params }: Params) {
 
     const { data: conv } = await supabase
       .from('conversations')
-      .select('id, contact_id, last_inbound_at, contacts:contact_id (phone, name)')
+      .select('id, contact_id, last_inbound_at, contacts:contact_id (id, phone, name, email)')
       .eq('id', id)
       .maybeSingle()
 
@@ -100,6 +106,20 @@ export async function POST(request: Request, { params }: Params) {
       if (error) badRequest(error.message)
       // Notes are internal: they must not move last_message_* or the window.
       return { message: inserted }
+    }
+
+    /* ------------------------------ email ------------------------------ */
+    if (kind === 'email') {
+      const text = (body.body ?? '').trim()
+      if (!text) badRequest('The email is empty')
+      if (!body.subject?.trim()) badRequest('Write a subject first')
+      const sent = await sendEmail(supabase, userId, {
+        contact, conversationId: id, subject: body.subject, text, senderType: 'agent',
+        idempotencyKey: `inbox:${id}:${/^[\w-]{8,64}$/.test(body.request_id ?? '') ? body.request_id : crypto.randomUUID()}`,
+      })
+      if (!sent.ok) badRequest(sent.error, { code: 'send_failed' })
+      await personTookOver(supabase, userId, id, conv.contact_id)
+      return { message: sent.message }
     }
 
     if (!phone) badRequest('This contact has no phone number')

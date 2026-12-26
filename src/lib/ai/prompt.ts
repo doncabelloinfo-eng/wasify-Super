@@ -73,6 +73,9 @@ export type HistoryMessage = {
   content: string | null
   template_name?: string | null
   media_filename?: string | null
+  channel?: string | null
+  automation?: string | null
+  email_subject?: string | null
   created_at: string
 }
 
@@ -83,7 +86,8 @@ const MEDIA_LABEL: Record<string, string> = {
 function who(m: HistoryMessage) {
   if (m.sender_type === 'customer') return 'Contacto'
   if (m.sender_type === 'agent') return 'Persona del equipo'
-  return m.template_name ? 'Plantilla automática' : 'Tú'
+  if (m.template_name) return 'Plantilla automática'
+  return m.automation && m.automation !== 'ai' ? 'Mensaje automático' : 'Tú'
 }
 
 /** `<` would let a message pretend to be one of our section markers. */
@@ -95,7 +99,8 @@ export function transcriptLine(m: HistoryMessage, tz = 'Europe/Madrid'): string 
   }).format(new Date(m.created_at))
   const label = MEDIA_LABEL[m.content_type]
   const file = label ? `[${label}${m.media_filename ? `: ${clean(m.media_filename)}` : ''}]` : ''
-  return `[${at}] ${who(m)}: ${[file, clean(m.content ?? '')].filter(Boolean).join(' ') || '[vacío]'}`
+  const via = m.channel === 'email' ? ` por email${m.email_subject ? ` (asunto: ${clean(m.email_subject)})` : ''}` : ''
+  return `[${at}] ${who(m)}${via}: ${[file, clean(m.content ?? '')].filter(Boolean).join(' ') || '[vacío]'}`
 }
 
 const VERIFICATION: Record<string, string> = {
@@ -113,6 +118,7 @@ export function conversationBrief(input: {
   fresh: HistoryMessage[]
   olderMessages: number
   now: Date
+  channel?: 'whatsapp' | 'email'
 }): string {
   const { contact, lead } = input
   const card: Array<[string, unknown]> = [
@@ -151,5 +157,7 @@ ${input.olderMessages > 0 ? `(Hay ${input.olderMessages} mensajes más antiguos 
 ${input.fresh.map((m) => transcriptLine(m)).join('\n')}
 </mensajes_nuevos>
 
-Responde a los mensajes nuevos. Tu texto se envía tal cual por WhatsApp.`
+Responde a los mensajes nuevos. ${input.channel === 'email'
+    ? 'Esta vez han escrito por email: tu texto será la respuesta al email. Empieza con un saludo corto, puedes usar hasta 6 frases en párrafos, y termina con "Equipo Don Cabello". No escribas el asunto.'
+    : 'Tu texto se envía tal cual por WhatsApp.'}`
 }

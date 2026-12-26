@@ -1,4 +1,5 @@
-import { STAGES, PIPELINE_NAME, stageDef, type StageKey } from './facts'
+import { notify } from '@/lib/contacts'
+import { STAGES, PIPELINE_NAME, stageDef, stageIndex, type StageKey } from './facts'
 import { cancelJobs, enqueueJob } from './jobs'
 import { getB2bConfig } from './config'
 
@@ -111,6 +112,10 @@ async function afterMove(db: any, userId: string, lead: any, to: StageKey) {
   }
   if (to !== 'nuevo' && to !== 'contactado') await cancelJobs(db, lead.id, `moved to ${to}`, { nudgesOnly: true })
 
+  // Held or late messages must not announce what is already behind them.
+  const past = ['kit_enviado', 'kit_recibido'].filter((s) => stageIndex(to) >= stageIndex(s as StageKey)).length
+  if (past) await cancelJobs(db, lead.id, `already at ${to}`, { kinds: ['M4', 'M5'].slice(0, past) })
+
   const distributor = lead.segment === 'DIS'
   if (to === 'verificado') {
     if (config.shopify_sync_enabled) await enqueueJob(db, lead, 'SHOPIFY_CUSTOMER')
@@ -120,11 +125,45 @@ async function afterMove(db: any, userId: string, lead: any, to: StageKey) {
   if (to === 'kit_enviado' && lead.tracking_url) await message('M5')
   if (to === 'kit_recibido' && !distributor) {
     await message('M6', later(3))
-    await message('M7', later(7))
+    if (lead.account_active_at) await message('M9', later(7))
+    else if (!lead.shopify_company_id) await message('M7', later(7))
+    // M7 asks them to request an account, and this one already has a request:
+    // what is missing is our own yes.
+    else await notify(db, userId, 'warning', `${lead.business_name || 'A B2B lead'} has the kit. Approve their company in Shopify and they get the first-order offer.`, `/leads?id=${lead.id}`)
   }
   if (to === 'cuenta') await cancelJobs(db, lead.id, 'account already open', { kinds: ['M7'] })
+  if (to === 'primer_pedido' || to === 'activo') {
+    await cancelJobs(db, lead.id, 'they already order', { kinds: ['M6', 'M7', 'M9'] })
+  }
   if (to === 'primer_pedido') {
-    await cancelJobs(db, lead.id, 'first order placed', { kinds: ['M6', 'M7'] })
     if (!distributor) await message(lead.zone_status === 'taken' ? 'M8B' : 'M8')
   }
+}
+
+/**
+ * A person gave this company permission to order in Shopify. Safe to call
+ * twice: only the first call finds the account still closed.
+ */
+export async function accountApproved(db: any, userId: string, lead: any): Promise<boolean> {
+  const now = new Date().toISOString()
+  const { data: opened, error } = await db
+    .from('b2b_leads').update({ account_active_at: now }).eq('id', lead.id).is('account_active_at', null).select('id')
+  if (error) throw new Error(`account: ${error.message}`)
+  if (!opened?.length) return false
+  lead.account_active_at = now
+
+  // Nobody approves a company they have not checked, so this is the check too.
+  if (!lead.verified_at) await moveLead(db, userId, lead, 'verificado')
+  await cancelJobs(db, lead.id, 'account already open', { kinds: ['M7'] })
+
+  const config = await getB2bConfig(db, userId)
+  // Before the kit has arrived the next message is about the kit, and M9
+  // follows a week after it. Distributors get no kit.
+  const kitDone = lead.stage === 'kit_recibido' || lead.stage === 'cuenta'
+  if (kitDone || (lead.segment === 'DIS' && stageIndex(lead.stage) < stageIndex('primer_pedido'))) {
+    await enqueueJob(db, lead, 'M9', { held: !config.followups_enabled })
+    await moveLead(db, userId, lead, 'cuenta')
+  }
+  await notify(db, userId, 'success', `${lead.business_name || 'A B2B lead'}: wholesale account active in Shopify.`, `/leads?id=${lead.id}`)
+  return true
 }

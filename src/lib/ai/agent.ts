@@ -1,5 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { isSuppressed, notify } from '@/lib/contacts'
+import { sendEmail } from '@/lib/email/store'
+import { replySubject } from '@/lib/email/text'
 import { mediaPath, MEDIA_BUCKET } from '@/lib/whatsapp/media-ref'
 import { sendWhatsApp } from '@/lib/whatsapp/send'
 import { canSendFreeText } from '@/lib/window'
@@ -16,8 +18,12 @@ import { runTool, TOOLS, type ToolState } from './tools'
  * One run per conversation at a time (ai_lock_until), and a run that finds a
  * newer message steps aside for the run that message started — so several
  * quick messages get one answer, and a retry never gets a second one.
+ *
+ * WhatsApp and email share the chat but not the turn: each has its own newest
+ * message. On email the agent only ever writes a draft for a person to send.
  */
 
+export type Channel = 'whatsapp' | 'email'
 export type AgentMode = 'draft' | 'first_contact' | 'full'
 export type AgentOutcome = {
   status: 'sent' | 'draft' | 'handoff' | 'opted_out' | 'superseded' | 'skipped' | 'failed'
@@ -40,22 +46,22 @@ type Row = HistoryMessage & { media_url: string | null; media_mime: string | nul
 
 export async function runAgent(
   db: any,
-  input: { userId: string; conversationId: string; messageId: string | null; waitMs?: number }
+  input: { userId: string; conversationId: string; messageId: string | null; waitMs?: number; channel?: Channel }
 ): Promise<AgentOutcome> {
-  const { userId, conversationId } = input
+  const { userId, conversationId, channel = 'whatsapp' } = input
   // People send one thought in three messages. Let them finish.
   await sleep(input.waitMs ?? Number(process.env.AI_WAIT_MS ?? 8000))
 
-  const newest = await newestInbound(db, conversationId)
+  const newest = await newestInbound(db, conversationId, channel)
   if (!newest) return { status: 'skipped', reason: 'nothing to answer' }
   if (input.messageId && newest !== input.messageId) return { status: 'superseded' }
 
   if (!(await lock(db, conversationId))) return { status: 'skipped', reason: 'another run is answering this chat' }
   try {
-    return await answer(db, { userId, conversationId, messageId: newest })
+    return await answer(db, { userId, conversationId, messageId: newest, channel })
   } catch (e: any) {
     console.error('[agent] run failed', e)
-    await notify(db, userId, 'error', `The AI agent stopped with an error: ${String(e?.message ?? e).slice(0, 200)}`, `/inbox?c=${conversationId}`)
+    await notify(db, userId, 'error', `The AI agent stopped with an error: ${String(e?.message ?? e).slice(0, 200)}`, inboxLink(conversationId, channel))
     return { status: 'failed', reason: String(e?.message ?? e) }
   } finally {
     await db.from('conversations').update({ ai_lock_until: null }).eq('id', conversationId)
@@ -63,12 +69,16 @@ export async function runAgent(
 }
 
 /** Ties (Meta stamps whole seconds) are broken by arrival, so every run agrees. */
-async function newestInbound(db: any, conversationId: string): Promise<string | null> {
+async function newestInbound(db: any, conversationId: string, channel: Channel): Promise<string | null> {
   const { data } = await db
-    .from('messages').select('id').eq('conversation_id', conversationId).eq('sender_type', 'customer')
+    .from('messages').select('id').eq('conversation_id', conversationId).eq('sender_type', 'customer').eq('channel', channel)
+    // An out-of-office shows in the thread but asks for no answer.
+    .is('email_meta->auto', null)
     .order('created_at', { ascending: false }).order('received_at', { ascending: false }).limit(1).maybeSingle()
   return data?.id ?? null
 }
+
+const inboxLink = (conversationId: string, channel: Channel) => `/inbox?c=${conversationId}${channel === 'email' ? '&ch=email' : ''}`
 
 /** The lock expires by itself, so a crashed run cannot silence a chat. */
 async function lock(db: any, conversationId: string): Promise<boolean> {
@@ -86,19 +96,20 @@ async function lock(db: any, conversationId: string): Promise<boolean> {
   return false
 }
 
-async function answer(db: any, run: { userId: string; conversationId: string; messageId: string }): Promise<AgentOutcome> {
-  const { userId, conversationId, messageId } = run
+async function answer(db: any, run: { userId: string; conversationId: string; messageId: string; channel: Channel }): Promise<AgentOutcome> {
+  const { userId, conversationId, messageId, channel } = run
+  const link = inboxLink(conversationId, channel)
   const started = Date.now()
 
   const [{ data: config }, { data: conv }, { data: rows }, { count: total }] = await Promise.all([
     db.from('chatbot_config').select('ai_enabled, ai_mode, ai_persona').eq('user_id', userId).maybeSingle(),
     db.from('conversations').select('contact_id, last_inbound_at, assigned_to, ai_paused').eq('id', conversationId).eq('user_id', userId).maybeSingle(),
     db.from('messages')
-      .select('id, sender_type, content_type, content, template_name, media_filename, media_url, media_mime, status, is_internal_note, created_at')
+      .select('id, sender_type, content_type, content, template_name, media_filename, media_url, media_mime, status, is_internal_note, channel, automation, email_subject, created_at')
       .eq('conversation_id', conversationId).order('created_at', { ascending: false }).order('received_at', { ascending: false }).limit(HISTORY_LIMIT),
     db.from('messages').select('id', { count: 'exact', head: true }).eq('conversation_id', conversationId),
   ])
-  const blocked = whyNot(config, conv)
+  const blocked = whyNot(config, conv, channel)
   if (blocked) return { status: 'skipped', reason: blocked }
 
   const { data: contact } = await db
@@ -117,24 +128,24 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
   const messages: Row[] = (rows ?? [])
     .filter((m: Row) => !m.is_internal_note && !(m.sender_type !== 'customer' && m.status === 'failed'))
     .reverse()
-  const { history, fresh } = splitHistory(messages, messageId)
+  const { history, fresh } = splitHistory(messages, messageId, channel)
 
   const lead = await leadForContact(db, userId, contact.id)
   const mode: AgentMode = config.ai_mode ?? 'draft'
   const early = !lead || ['nuevo', 'contactado'].includes(lead.stage)
-  const live = mode === 'full' || (mode === 'first_contact' && early)
-  const who = lead?.business_name || contact.name || `+${contact.phone}`
+  const live = channel === 'whatsapp' && (mode === 'full' || (mode === 'first_contact' && early))
+  const who = lead?.business_name || contact.name || (contact.phone ? `+${contact.phone}` : contact.email)
 
   const state: ToolState = {
-    db, userId, contact, lead, conversationId, amounts: [], handoff: null, optedOut: false, used: [],
+    db, userId, contact, lead, conversationId, channel, amounts: [], handoff: null, optedOut: false, used: [],
     mediaRefs: fresh.map((m) => m.media_url).filter((r): r is string => !!mediaPath(r)),
   }
-  const log = { user_id: userId, conversation_id: conversationId, contact_id: contact.id, trigger_message_id: messageId, model: agentModel() }
+  const log = { user_id: userId, conversation_id: conversationId, contact_id: contact.id, trigger_message_id: messageId, model: agentModel(), channel }
 
   const handoff = async (h: { reason: string; summary: string; suggestedReply: string | null; error?: string }, usage?: Usage): Promise<AgentOutcome> => {
-    await openHandoff(db, userId, { conversationId, contactId: contact.id, who, ...h })
+    await openHandoff(db, userId, { conversationId, contactId: contact.id, who, channel, ...h })
     if (h.summary) await db.from('contacts').update({ chat_summary: h.summary, chat_summary_at: new Date().toISOString() }).eq('id', contact.id)
-    await db.from('ai_replies').update({ status: 'superseded' }).eq('conversation_id', conversationId).eq('status', 'draft')
+    await db.from('ai_replies').update({ status: 'superseded' }).eq('conversation_id', conversationId).eq('status', 'draft').eq('channel', channel)
     const sent = live ? await deliver(HANDOFF_LINE) : null
     await db.from('ai_replies').insert({
       ...log, ...usage, kind: 'handoff', status: sent?.ok ? 'sent' : live ? 'failed' : 'discarded',
@@ -158,7 +169,7 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
   const { data: faqs } = await db.from('chatbot_faqs').select('question, answer').eq('user_id', userId).eq('is_active', true).order('question')
   const introduced = messages.some((m) => m.sender_type !== 'customer' && /asistente virtual/i.test(m.content ?? ''))
   const brief = conversationBrief({
-    contact, lead, history, fresh, olderMessages: Math.max(0, (total ?? 0) - HISTORY_LIMIT), now: new Date(),
+    contact, lead, history, fresh, channel, olderMessages: Math.max(0, (total ?? 0) - HISTORY_LIMIT), now: new Date(),
   })
 
   const usage: Usage = { input_tokens: 0, output_tokens: 0, cached_tokens: 0 }
@@ -189,27 +200,27 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
       return handoff({ reason: 'Claude API kaam nahi kar raha', error, summary: `${who} ka message aaya hai, AI jawab nahi de saka. Khud jawab dein.`, suggestedReply: null }, usage)
     }
     await db.from('ai_replies').insert({ ...log, ...usage, status: 'failed', error, tools: state.used, duration_ms: Date.now() - started })
-    await notify(db, userId, 'error', `The AI agent could not write a draft for ${who}: ${error}`, `/inbox?c=${conversationId}`)
+    await notify(db, userId, 'error', `The AI agent could not write a draft for ${who}: ${error}`, link)
     return { status: 'failed', reason: error }
   }
 
   /* ------------ the chat may have moved on while Claude was writing ------------ */
-  if ((await newestInbound(db, conversationId)) !== messageId) {
+  if ((await newestInbound(db, conversationId, channel)) !== messageId) {
     await db.from('ai_replies').insert({ ...log, ...usage, status: 'superseded', body, tools: state.used, duration_ms: Date.now() - started })
     return { status: 'superseded' }
   }
   const { data: now } = await db.from('conversations').select('last_inbound_at, assigned_to, ai_paused').eq('id', conversationId).maybeSingle()
-  const changed = whyNot(config, now)
+  const changed = whyNot(config, now, channel)
   if (changed) return { status: 'skipped', reason: changed }
 
-  await db.from('ai_replies').update({ status: 'superseded' }).eq('conversation_id', conversationId).eq('status', 'draft')
+  await db.from('ai_replies').update({ status: 'superseded' }).eq('conversation_id', conversationId).eq('status', 'draft').eq('channel', channel)
   const { data: reply, error } = await db
     .from('ai_replies')
     .insert({ ...log, ...usage, status: live ? 'sending' : 'draft', body, tools: state.used, duration_ms: Date.now() - started })
     .select('id').single()
   if (error) throw new Error(`reply not recorded: ${error.message}`)
   if (!live) {
-    await notify(db, userId, 'info', `Reply waiting for your OK: ${who}`, `/inbox?c=${conversationId}`)
+    await notify(db, userId, 'info', `${channel === 'email' ? 'Email reply' : 'Reply'} waiting for your OK: ${who}`, link)
     return { status: 'draft' }
   }
 
@@ -225,12 +236,13 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
   return { status: 'sent' }
 }
 
-function whyNot(config: any, conv: any): string | null {
+function whyNot(config: any, conv: any, channel: Channel): string | null {
   if (!config?.ai_enabled) return 'the AI is off'
   if (!conv) return 'conversation not found'
   if (conv.ai_paused) return 'the AI is off for this chat'
   if (conv.assigned_to) return 'a person has this chat'
-  if (!canSendFreeText(conv.last_inbound_at)) return 'the 24-hour window is closed'
+  // Meta's rule, so only WhatsApp has it.
+  if (channel === 'whatsapp' && !canSendFreeText(conv.last_inbound_at)) return 'the 24-hour window is closed'
   return null
 }
 
@@ -239,30 +251,48 @@ function whyNot(config: any, conv: any): string | null {
  * message that started this run: Meta stamps messages with its own clock, so
  * one that arrived late can carry a time from before our last answer.
  */
-export function splitHistory<T extends { id: string; sender_type: string; created_at: string }>(messages: T[], messageId: string) {
+export function splitHistory<T extends { id: string; sender_type: string; created_at: string; channel?: string | null }>(
+  messages: T[], messageId: string, channel: Channel = 'whatsapp'
+) {
+  const here = (m: T) => (m.channel ?? 'whatsapp') === channel
   let last = -1
-  messages.forEach((m, i) => { if (m.sender_type !== 'customer') last = i })
+  // An answer by email does not answer what they asked on WhatsApp.
+  messages.forEach((m, i) => { if (m.sender_type !== 'customer' && here(m)) last = i })
   // Whole seconds again: something written in the second we answered was
   // written while our answer was on its way, not before it.
   const lastSecond = last < 0 ? 0 : Math.floor(new Date(messages[last].created_at).getTime() / 1000) * 1000
   const isFresh = (m: T, i: number) =>
-    m.sender_type === 'customer' && (i > last || m.id === messageId || new Date(m.created_at).getTime() >= lastSecond)
+    m.sender_type === 'customer' && here(m) && (i > last || m.id === messageId || new Date(m.created_at).getTime() >= lastSecond)
   return { history: messages.filter((m, i) => !isFresh(m, i)), fresh: messages.filter(isFresh) }
 }
 
 /** Send and record one message from the assistant. Shared with draft approval. */
 export async function sendReply(
   db: any,
-  { userId, conversationId, contact, body, senderType = 'bot' }: {
-    userId: string; conversationId: string; contact: { id: string; phone: string }; body: string; senderType?: 'bot' | 'agent'
+  { userId, conversationId, contact, body, senderType = 'bot', email }: {
+    userId: string; conversationId: string; contact: { id: string; phone: string; email?: string | null }; body: string; senderType?: 'bot' | 'agent'
+    /** Set for a draft that answers an email: what it answers, and the draft's own id. */
+    email?: { triggerId: string | null; replyId: string }
   }
 ): Promise<{ ok: true; id: string | null } | { ok: false; id: string | null; error: string }> {
+  if (email) {
+    const { data: trigger } = email.triggerId
+      ? await db.from('messages').select('email_subject, email_meta').eq('id', email.triggerId).maybeSingle() : { data: null }
+    const mailed = await sendEmail(db, userId, {
+      // Back to the address they wrote from, which may not be the one we have saved.
+      contact: { id: contact.id, email: trigger?.email_meta?.from ?? contact.email }, conversationId, senderType,
+      subject: replySubject(trigger?.email_subject) || 'Don Cabello', text: body, idempotencyKey: `draft:${email.replyId}`,
+      automation: senderType === 'bot' ? 'ai' : null,
+    })
+    return mailed.ok ? { ok: true, id: mailed.message?.id ?? null } : { ok: false, id: null, error: mailed.error }
+  }
   const sent = await sendWhatsApp(userId, contact.phone, { kind: 'text', body })
   const { data: message } = await db
     .from('messages')
     .insert({
       user_id: userId, conversation_id: conversationId, contact_id: contact.id, sender_type: senderType, content_type: 'text', content: body,
       message_id: sent.ok ? sent.wamid : null, status: sent.ok ? 'sent' : 'failed', error_message: sent.ok ? null : sent.error,
+      automation: senderType === 'bot' ? 'ai' : null,
     })
     .select('id').maybeSingle()
   if (!sent.ok) return { ok: false, id: message?.id ?? null, error: sent.error }
@@ -377,7 +407,7 @@ export async function sweepUnanswered(db: any): Promise<{ answered: number }> {
       // Five full runs fit in one tick; the rest wait for the next one.
       if (answered >= 5) return { answered }
       const { data: last } = await db
-        .from('messages').select('id, sender_type').eq('conversation_id', c.id).eq('is_internal_note', false).neq('status', 'failed')
+        .from('messages').select('id, sender_type').eq('conversation_id', c.id).eq('channel', 'whatsapp').eq('is_internal_note', false).neq('status', 'failed')
         .order('created_at', { ascending: false }).order('received_at', { ascending: false }).limit(1).maybeSingle()
       if (last?.sender_type !== 'customer') continue
       const { data: tried } = await db.from('ai_replies').select('status').eq('trigger_message_id', last.id)

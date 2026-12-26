@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, CardTitle, ErrorState, Input, Pill, Select, TableSkeleton, Toggle, dateTime, num, useToast, type PillTone } from '@/components/ui'
+import { Button, Card, CardTitle, ErrorState, Input, Pill, Select, Table, TableSkeleton, Td, Th, Toggle, dateTime, num, useToast, type PillTone } from '@/components/ui'
 
 const TEMPLATE_TONE: Record<string, PillTone> = { APPROVED: 'green', PENDING: 'amber', REJECTED: 'red', PAUSED: 'red' }
 const TEMPLATE_LABEL: Record<string, string> = { APPROVED: 'Approved', PENDING: 'In review', REJECTED: 'Rejected', PAUSED: 'Paused', DRAFT: 'Draft', MISSING: 'Not created' }
@@ -15,12 +15,13 @@ export function SetupTab() {
   const [busy, setBusy] = useState('')
   const [form, setForm] = useState<Record<string, string>>({})
   const [check, setCheck] = useState<any>(null)
+  const [mail, setMail] = useState<any>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const show = useCallback((json: any) => {
     setData(json)
     const c = json.config
-    setForm({ page_id: c.page_id ?? '', dataset_id: c.dataset_id ?? '', price_list_id: c.price_list_id ?? '', alert_phone: c.alert_phone ?? '', retention_days: String(c.retention_days), page_access_token: '', capi_access_token: '' })
+    setForm({ page_id: c.page_id ?? '', dataset_id: c.dataset_id ?? '', price_list_id: c.price_list_id ?? '', alert_phone: c.alert_phone ?? '', retention_days: String(c.retention_days), page_access_token: '', capi_access_token: '', email_address: c.email_address ?? '', email_from_name: c.email_from_name ?? '', email_api_key: '', email_webhook_secret: '' })
   }, [])
 
   const load = useCallback(async () => {
@@ -57,7 +58,7 @@ export function SetupTab() {
     const json = await request('/api/b2b/config', 'PATCH', patch, key)
     if (json) {
       show(json)
-      toast('Saved')
+      toast(json.warning ?? 'Saved')
     }
   }
 
@@ -71,6 +72,8 @@ export function SetupTab() {
 
   return (
     <div className="flex max-w-[900px] flex-col gap-3.5">
+      {(data.stats.whatsapp.total > 0 || data.stats.email.total > 0) && <FlowStats stats={data.stats} />}
+
       <Card>
         <CardTitle title="1. Meta lead form" sub="New leads arrive within seconds, with a check every 15 minutes for any that were missed" right={c.page_name ? <Pill tone="green">{c.page_name}</Pill> : <Pill>Not connected</Pill>} />
         <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
@@ -113,7 +116,38 @@ export function SetupTab() {
       </Card>
 
       <Card>
-        <CardTitle title="3. AI agent" sub={`Model: ${data.ai.model}`} right={data.ai.key ? <Pill tone="green">Key added</Pill> : <Pill tone="amber">Key missing</Pill>} />
+        <CardTitle
+          title="3. Email" sub="Goes out through Resend. Every email, sent or received, is in the Email inbox"
+          right={!c.has_email_key || !c.email_address ? <Pill>Not connected</Pill> : c.email_enabled ? <Pill tone="green">On</Pill> : <Pill tone="amber">Off</Pill>}
+        />
+        <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
+          <Input label="Sender address" type="email" placeholder="ventas@b2b.doncabellopro.com" {...field('email_address')} />
+          <Input label="Sender name" placeholder="Don Cabello" {...field('email_from_name')} />
+          <Input label="Resend API key" type="password" autoComplete="off" placeholder={c.has_email_key ? 'Saved — paste a new one to replace it' : 're_…'} {...field('email_api_key')} hint="Full access: a send-only key cannot read the answers" />
+          <Input label="Resend signing secret" type="password" autoComplete="off" placeholder={c.has_email_secret ? 'Saved — paste a new one to replace it' : 'whsec_…'} {...field('email_webhook_secret')} />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button variant="primary" loading={busy === 'email'} onClick={() => save({ email_address: form.email_address, email_from_name: form.email_from_name, email_api_key: form.email_api_key, email_webhook_secret: form.email_webhook_secret }, 'email')}>Save</Button>
+          <Button disabled={!c.email_address || !c.has_email_key} loading={busy === 'mailtest'} onClick={async () => setMail(await request('/api/b2b/email', 'POST', null, 'mailtest'))}>Check the domain</Button>
+        </div>
+        {mail && (
+          <div className="mt-3 flex flex-col gap-1 rounded-lg px-3 py-2.5 text-[12.5px]" style={{ background: 'var(--w-canvas)' }}>
+            <span>{mail.verified ? `${mail.domain} can send.` : `${mail.domain} cannot send yet (${mail.status}). Add the DNS records Resend shows for it.`}</span>
+            <span>{mail.receiving ? 'Answers can come in.' : 'Receiving is off for this domain in Resend, so answers would be lost.'}</span>
+            {!mail.has_secret && <span>The signing secret is missing, so delivery news and answers are refused.</span>}
+          </div>
+        )}
+        <div className="mt-3 text-[12px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
+          In Resend, add a webhook for all email events with this address: <Code>{data.email_webhook_url}</Code>
+        </div>
+        <div className="mt-4 flex flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--w-border)' }}>
+          {toggle('email_enabled', 'Use email', 'The team reads and writes from the Email inbox')}
+          {toggle('email_fallback_enabled', 'Send by email when WhatsApp fails', 'The same message, once. Leads without a valid phone number get the whole flow by email')}
+        </div>
+      </Card>
+
+      <Card>
+        <CardTitle title="4. AI agent" sub={`Model: ${data.ai.model}`} right={data.ai.key ? <Pill tone="green">Key added</Pill> : <Pill tone="amber">Key missing</Pill>} />
         <div className="text-[13px]">
           {data.ai.key ? <>Switch it on and choose how much it may do in <Link href="/chatbot" style={{ color: '#16A34A' }}>AI Chatbot</Link>.</> : <>Add <Code>ANTHROPIC_API_KEY</Code> in Vercel and redeploy. The agent cannot start without it.</>}
         </div>
@@ -124,8 +158,9 @@ export function SetupTab() {
       </Card>
 
       <Card>
-        <CardTitle title="4. Shopify" sub="Verified businesses become customers. Prices are copied for the agent every night." right={data.shopify.connected ? <Pill tone="green">Connected</Pill> : <Pill tone="amber">Not connected</Pill>} />
+        <CardTitle title="5. Shopify" sub="Verified businesses become customers. Prices are copied for the agent every night." right={data.shopify.connected ? <Pill tone="green">Connected</Pill> : <Pill tone="amber">Not connected</Pill>} />
         <div className="flex flex-col gap-3">
+          {toggle('company_request_enabled', 'Request a company account for every lead', 'Created from the lead’s details without permission to order. You approve it in Shopify')}
           {toggle('shopify_sync_enabled', 'Save verified leads as customers', 'Tags b2b and the type of business. Never marks them as subscribed to marketing')}
           <Toggle
             checked={data.shopify.consumer_import} disabled={!!busy} label="Import consumer orders, carts and products"
@@ -141,7 +176,7 @@ export function SetupTab() {
       </Card>
 
       <Card>
-        <CardTitle title="5. Lead quality back to Meta" sub="Tells Meta which leads were real businesses, so it finds more like them" />
+        <CardTitle title="6. Lead quality back to Meta" sub="Tells Meta which leads were real businesses, so it finds more like them" />
         <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
           <Input label="Dataset ID" {...field('dataset_id')} />
           <Input label="Dataset access token" type="password" autoComplete="off" placeholder={c.has_capi_token ? 'Saved — paste a new one to replace it' : ''} {...field('capi_access_token')} />
@@ -153,7 +188,7 @@ export function SetupTab() {
       </Card>
 
       <Card>
-        <CardTitle title="6. Cleanup and storage" sub="Runs every night" />
+        <CardTitle title="7. Cleanup and storage" sub="Runs every night" />
         {c.storage_report ? (
           <div className="mb-3 text-[13px]">Database {mb(c.storage_report.db_bytes)} of 500 MB ({c.storage_report.db_pct}%) · files {mb(c.storage_report.file_bytes)} of 1 GB ({c.storage_report.file_pct}%)</div>
         ) : <div className="mb-3 text-[13px]" style={{ color: 'var(--w-muted)' }}>The first nightly run has not happened yet.</div>}
@@ -179,6 +214,31 @@ export function SetupTab() {
         </div>
       </Card>
     </div>
+  )
+}
+
+function FlowStats({ stats }: { stats: any }) {
+  const share = (n: number, total: number) => (total ? ` (${Math.round((n / total) * 100)}%)` : '')
+  return (
+    <Card>
+      <CardTitle title="Flow messages, last 7 days" />
+      <Table minWidth={460}>
+        <thead>
+          <tr><Th>Channel</Th><Th align="right">Sent</Th><Th align="right">Delivered</Th><Th align="right">Read</Th><Th align="right">Not delivered</Th></tr>
+        </thead>
+        <tbody>
+          {([['WhatsApp', stats.whatsapp], ['Email', stats.email]] as const).map(([name, s]) => (
+            <tr key={name}>
+              <Td>{name}</Td>
+              <Td align="right">{num(s.total)}</Td>
+              <Td align="right">{num(s.delivered)}{share(s.delivered, s.total)}</Td>
+              <Td align="right">{num(s.read)}{share(s.read, s.total)}</Td>
+              <Td align="right">{num(s.failed)}{share(s.failed, s.total)}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </Card>
   )
 }
 

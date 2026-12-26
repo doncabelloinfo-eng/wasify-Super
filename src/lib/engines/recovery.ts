@@ -631,7 +631,9 @@ export function findStopKeyword(text: string, keywords?: string[] | null): strin
 export async function optOutContact(
   db: any,
   userId: string,
-  { contactId, phone, keyword, quote }: { contactId: string; phone: string; keyword: string; quote: string }
+  { contactId, phone, keyword, quote, source = 'whatsapp' }: {
+    contactId: string; phone: string; keyword: string; quote: string; source?: 'whatsapp' | 'email'
+  }
 ): Promise<void> {
   const now = new Date().toISOString()
 
@@ -656,27 +658,40 @@ export async function optOutContact(
     .eq('contact_id', contactId)
     .eq('status', 'active')
 
-  const { error: suppressError } = await db.from('suppression_list').upsert(
-    {
-      user_id: userId,
-      phone,
-      contact_id: contactId,
-      reason: 'opt_out',
-      keyword,
-      source: 'whatsapp',
-      // A NEW stop wipes any earlier popup re-consent stamp — the freshest
-      // signal wins, and it says stop.
-      re_opted_in_at: null,
-    },
-    { onConflict: 'user_id,phone' }
-  )
-  if (suppressError) console.error('[opt-out] suppression list write failed', suppressError)
+  // A contact we only know by email has no number to put on this list.
+  if (phone) {
+    const { error: suppressError } = await db.from('suppression_list').upsert(
+      {
+        user_id: userId,
+        phone,
+        contact_id: contactId,
+        reason: 'opt_out',
+        keyword,
+        source,
+        // A NEW stop wipes any earlier popup re-consent stamp — the freshest
+        // signal wins, and it says stop.
+        re_opted_in_at: null,
+      },
+      { onConflict: 'user_id,phone' }
+    )
+    if (suppressError) console.error('[opt-out] suppression list write failed', suppressError)
+  }
+
+  // "Stop" means stop, whichever way we would have written next.
+  const { data: known } = await db.from('contacts').select('email').eq('id', contactId).maybeSingle()
+  if (known?.email) {
+    const { error: emailError } = await db.from('email_suppressions').upsert(
+      { user_id: userId, email: known.email.trim().toLowerCase(), reason: 'stop', detail: quote.slice(0, 60) },
+      { onConflict: 'user_id,email', ignoreDuplicates: true }
+    )
+    if (emailError) console.error('[opt-out] email block list write failed', emailError.message)
+  }
 
   await db.from('consent_events').insert({
     user_id: userId,
     contact_id: contactId,
     event: 'opt_out',
-    source: 'whatsapp STOP',
+    source: `${source} STOP`,
     keyword,
     detail: `Customer sent "${quote.slice(0, 60)}"`,
   })

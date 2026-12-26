@@ -30,7 +30,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       .from('whatsapp_config')
       .select('connection_status, quality_rating, messaging_tier, display_phone_number')
       .maybeSingle(),
-    supabase.from('conversations').select('unread_count'),
+    supabase.from('conversations').select('unread_count, email_unread'),
     supabase
       .from('notifications')
       .select('id, kind, text, created_at, read_at')
@@ -47,7 +47,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     whatsappConnected: wa?.connection_status === 'connected',
     qualityRating: wa?.quality_rating ? (QUALITY[wa.quality_rating] ?? wa.quality_rating) : null,
     messagingTier: wa?.messaging_tier ? (TIER[wa.messaging_tier] ?? wa.messaging_tier) : null,
-    unreadCount: (convRes.data ?? []).reduce((sum, r: any) => sum + (r.unread_count ?? 0), 0),
+    unreadCount: (convRes.data ?? []).reduce((sum, r: any) => sum + (r.unread_count ?? 0) + (r.email_unread ?? 0), 0),
     notifications: (notifRes.data ?? []) as ShellContext['notifications'],
   }
 

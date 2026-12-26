@@ -4,7 +4,7 @@ import { isStageKey, messageFor, messageVars, renderMessage, SEGMENT_LABEL, type
 import { spanishPostalCode } from '@/lib/b2b/form'
 import { runJob } from '@/lib/b2b/jobs'
 import { refreshZone, setSegment } from '@/lib/b2b/leads'
-import { createLeadCompany, syncLeadCustomer } from '@/lib/b2b/shopify'
+import { requestLeadCompany, syncLeadCustomer } from '@/lib/b2b/shopify'
 import { moveLead } from '@/lib/b2b/stages'
 
 export const runtime = 'nodejs'
@@ -17,17 +17,22 @@ async function detail(supabase: any, id: string) {
   const { data: lead } = await supabase
     .from('b2b_leads').select('*, contacts:contact_id (id, name, phone, email, opt_in_status, chat_summary)').eq('id', id).maybeSingle()
   if (!lead) notFound('Lead not found')
-  const [jobs, conversation, media] = await Promise.all([
+  const [jobs, conversation, media, orders, shop] = await Promise.all([
     supabase.from('b2b_jobs').select('id, kind, status, run_after, last_error, updated_at').eq('lead_id', id).order('created_at'),
     lead.contact_id ? supabase.from('conversations').select('id').eq('contact_id', lead.contact_id).maybeSingle() : { data: null },
     lead.verification_media?.length
       ? supabase.from('messages').select('id, media_url, content_type').in('media_url', lead.verification_media)
       : { data: [] },
+    supabase.from('b2b_orders').select('id, shopify_order_id, order_number, total, currency, paid_at, cancelled_at, shipped_at, tracking_url, ordered_at')
+      .eq('lead_id', id).order('ordered_at', { ascending: false }).limit(20),
+    supabase.from('shopify_config').select('store_domain').maybeSingle(),
   ])
   return {
     lead,
     conversation_id: conversation.data?.id ?? null,
     media: media.data ?? [],
+    orders: orders.data ?? [],
+    admin_url: shop.data?.store_domain ? `https://admin.shopify.com/store/${shop.data.store_domain.replace('.myshopify.com', '')}` : null,
     jobs: (jobs.data ?? []).map((j: any) => {
       const def = messageFor(j.kind, lead.segment)
       return { ...j, text: def ? renderMessage(def.body, messageVars(def, lead, lead.contacts?.name)) : null }
@@ -130,9 +135,11 @@ export async function POST(request: Request, { params }: Params) {
         break
       }
       case 'company': {
-        const res = await createLeadCompany(db, lead)
+        const res = await requestLeadCompany(db, lead)
         if (!res.ok) badRequest(res.error)
-        message = res.warning ?? 'Company created. Approve it in Shopify when you are ready.'
+        // Done by hand: a queued or failed automatic try has nothing left to do.
+        await db.from('b2b_jobs').update({ status: 'done', last_error: null }).eq('lead_id', id).eq('kind', 'SHOPIFY_REQUEST').in('status', ['pending', 'held', 'failed', 'cancelled'])
+        message = res.warning ?? (res.existing ? 'They already had a company in Shopify. The lead is linked to it.' : 'Company request created. Approve it in Shopify when you are ready.')
         break
       }
       default:

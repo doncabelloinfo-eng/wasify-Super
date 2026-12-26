@@ -6,6 +6,7 @@ import {
   Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, num, relTime, useToast,
 } from '@/components/ui'
 import { IconPlus, IconSend, IconTrash } from '@/components/icons'
+import { contactLabel } from '@/lib/phone'
 
 export default function ChatbotPage() {
   return (
@@ -312,7 +313,7 @@ function ChatbotScreen() {
                 </div>
                 {data.handoffs.map((h: any) => (
                   <div key={h.id} className="py-1 text-[12.5px]">
-                    {h.contacts?.name || `+${h.contacts?.phone}`} — {h.reason ?? 'handed to a human'}{' '}
+                    {contactLabel(h.contacts)} — {h.reason ?? 'handed to a human'}{' '}
                     <span style={{ color: 'var(--w-muted)' }}>{relTime(h.created_at)}</span>
                   </div>
                 ))}

@@ -1,10 +1,13 @@
 'use client'
 
+import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { appendMessage, sessionWindow } from '@/lib/window'
 import { mediaSrc } from '@/lib/whatsapp/media-ref'
-import { avatarColors, formatPhone, initialsOf } from '@/lib/phone'
+import { avatarColors, contactAddress, contactLabel, formatPhone, initialsOf } from '@/lib/phone'
+import { kindTitle } from '@/lib/b2b/facts'
+import { replySubject } from '@/lib/email/text'
 import { Button, Modal, Pill, money, relTime, useToast } from '@/components/ui'
 import {
   IconChevronLeft, IconPaperclip, IconPlus, IconSearch, IconSend, IconSmile, IconTemplates,
@@ -14,6 +17,9 @@ import { AiBar } from './AiBar'
 
 const FILTERS = ['All', 'Unassigned', 'Mine', 'Open', 'Pending', 'Closed'] as const
 type Filter = (typeof FILTERS)[number]
+
+export type Channel = 'whatsapp' | 'email'
+const CHANNELS: Array<[Channel, string]> = [['whatsapp', 'WhatsApp'], ['email', 'Email']]
 
 type Conv = {
   id: string
@@ -25,10 +31,14 @@ type Conv = {
   last_message_at: string | null
   last_inbound_at: string | null
   unread_count: number
+  email_last_text: string | null
+  email_last_at: string | null
+  email_unread: number
   contacts: {
     id: string
     name: string | null
     phone: string
+    email: string | null
     rfm_segment: string | null
     locale: string | null
     opt_in_status: string | null
@@ -47,11 +57,18 @@ type Msg = {
   media_filename: string | null
   message_id: string | null
   template_name: string | null
+  channel?: Channel | null
+  automation?: string | null
+  email_subject?: string | null
+  email_meta?: { from?: string; to?: string; full?: string; auto?: boolean } | null
   status: string
   error_message: string | null
   is_internal_note: boolean
   created_at: string
 }
+
+/** Notes are about the person, so they show in both of their threads. */
+const inThread = (m: Msg, channel: Channel) => m.is_internal_note || (m.channel ?? 'whatsapp') === channel
 
 type CannedReply = { id: string; shortcut: string; body: string }
 
@@ -60,14 +77,21 @@ export function InboxClient({
   selfAgentId,
   cannedReplies,
   templates,
+  link,
+  emailReady,
 }: {
   agents: Agent[]
   selfAgentId: string | null
   cannedReplies: CannedReply[]
   templates: MessageTemplate[]
+  /** The chat an alert or a lead points to. */
+  link: { id: string; channel: Channel } | null
+  emailReady: boolean
 }) {
   const toast = useToast()
 
+  const [channel, setChannel] = useState<Channel>(link?.channel ?? 'whatsapp')
+  const [unread, setUnread] = useState<Record<Channel, number>>({ whatsapp: 0, email: 0 })
   const [convs, setConvs] = useState<Conv[] | null>(null)
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<Msg[]>([])
@@ -77,6 +101,8 @@ export function InboxClient({
   const [selected, setSelected] = useState<Set<string>>(new Set())
 
   const [draft, setDraft] = useState('')
+  /** Null until it is typed in: an answer keeps the subject it answers. */
+  const [subject, setSubject] = useState<string | null>(null)
   const [mode, setMode] = useState<'reply' | 'note'>('reply')
   const [sending, setSending] = useState(false)
 
@@ -88,6 +114,11 @@ export function InboxClient({
   const scrollRef = useRef<HTMLDivElement>(null)
   /** Blocks a second click firing another REAL send before the first returns. */
   const sendingTemplateRef = useRef(false)
+  /** What is on screen NOW, for answers that arrive after a switch. */
+  const activeIdRef = useRef<string | null>(null)
+  const channelRef = useRef<Channel>(channel)
+  /** One id per email text, so sending the same one again cannot send it twice. */
+  const requestRef = useRef({ text: '', id: '' })
 
   /* ------------------------------ layout ------------------------------ */
 
@@ -102,10 +133,17 @@ export function InboxClient({
   /* ---------------------------- data loads ---------------------------- */
 
   const loadConversations = useCallback(async () => {
-    const res = await fetch('/api/conversations?limit=200', { cache: 'no-store' })
+    const shown = channelRef.current
+    const keep = activeIdRef.current
+    const res = await fetch(`/api/conversations?limit=200&channel=${shown}${keep ? `&with=${keep}` : ''}`, { cache: 'no-store' })
     const json = await res.json()
-    if (res.ok) setConvs(json.conversations ?? [])
-    else toast(json.error ?? 'Could not load conversations', 'red')
+    if (shown !== channelRef.current) return
+    if (!res.ok) {
+      toast(json.error ?? 'Could not load conversations', 'red')
+      return
+    }
+    setConvs(json.conversations ?? [])
+    setUnread(json.unread)
   }, [toast])
 
   useEffect(() => {
@@ -113,39 +151,65 @@ export function InboxClient({
   }, [loadConversations])
 
   const loadThread = useCallback(async (id: string) => {
+    const shown = channelRef.current
     setLoadingThread(true)
     try {
-      const res = await fetch(`/api/conversations/${id}/messages`, { cache: 'no-store' })
+      const res = await fetch(`/api/conversations/${id}/messages?channel=${shown}`, { cache: 'no-store' })
       const json = await res.json()
-      if (res.ok) setMessages(json.messages ?? [])
+      if (res.ok && activeIdRef.current === id && channelRef.current === shown) setMessages(json.messages ?? [])
     } finally {
       setLoadingThread(false)
     }
   }, [])
 
   const openConversation = useCallback(
-    async (id: string) => {
+    async (id: string, on: Channel = channelRef.current) => {
+      const switched = on !== channelRef.current
+      activeIdRef.current = id
+      channelRef.current = on
       setActiveId(id)
+      setChannel(on)
+      setMessages([])
       setDraft('')
+      setSubject(null)
       setMode('reply')
-      if (compact) setPane('thread')
+      // Only a phone looks at this, and a link opens before we know it is one.
+      setPane('thread')
+      if (switched) {
+        setConvs(null)
+        setSelected(new Set())
+        loadConversations()
+      }
       await loadThread(id)
       // Clear the badge locally, then persist + send the read receipt.
-      setConvs((prev) => prev?.map((c) => (c.id === id ? { ...c, unread_count: 0 } : c)) ?? prev)
-      fetch(`/api/conversations/${id}/read`, { method: 'POST' }).catch(() => {})
+      setConvs((prev) => prev?.map((c) => (c.id === id ? { ...c, [on === 'email' ? 'email_unread' : 'unread_count']: 0 } : c)) ?? prev)
+      fetch(`/api/conversations/${id}/read?channel=${on}`, { method: 'POST' }).then(loadConversations).catch(() => {})
     },
-    [compact, loadThread]
+    [loadThread, loadConversations]
   )
 
-  // Alerts link straight to a chat: /inbox?c=<conversation>
-  const linked = useRef(false)
+  function showInbox(on: Channel) {
+    if (on === channelRef.current) return
+    activeIdRef.current = null
+    channelRef.current = on
+    setChannel(on)
+    setActiveId(null)
+    setMessages([])
+    setDraft('')
+    setSubject(null)
+    setSelected(new Set())
+    setConvs(null)
+    loadConversations()
+  }
+
+  // Alerts link straight to a chat: /inbox?c=<conversation>&ch=email
+  const linked = useRef('')
+  const linkKey = link ? `${link.id} ${link.channel}` : ''
   useEffect(() => {
-    if (linked.current || !convs) return
-    linked.current = true
-    const id = new URLSearchParams(window.location.search).get('c')
-    if (id && convs.some((c) => c.id === id)) openConversation(id)
-    else if (id) toast('That chat is not in the list any more', 'red')
-  }, [convs, openConversation, toast])
+    if (!link || linked.current === linkKey) return
+    linked.current = linkKey
+    openConversation(link.id, link.channel).then(loadConversations)
+  }, [link, linkKey, openConversation, loadConversations])
 
   /* ------------------------------ realtime ---------------------------- */
 
@@ -158,7 +222,7 @@ export function InboxClient({
       })
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
         const m = payload.new as Msg
-        setMessages((prev) => (m.conversation_id === activeIdRef.current ? appendMessage(prev, m) : prev))
+        setMessages((prev) => (m.conversation_id === activeIdRef.current && inThread(m, channelRef.current) ? appendMessage(prev, m) : prev))
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
         const m = payload.new as Msg
@@ -181,11 +245,6 @@ export function InboxClient({
     }
   }, [loadConversations, loadThread])
 
-  const activeIdRef = useRef<string | null>(null)
-  useEffect(() => {
-    activeIdRef.current = activeId
-  }, [activeId])
-
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
   }, [messages.length, activeId])
@@ -207,23 +266,38 @@ export function InboxClient({
       if (!needle) return true
       return (
         c.contacts?.name?.toLowerCase().includes(needle) ||
+        c.contacts?.email?.toLowerCase().includes(needle) ||
         (digits.length >= 3 && c.contacts?.phone?.includes(digits)) ||
-        c.last_message_text?.toLowerCase().includes(needle)
+        (channel === 'email' ? c.email_last_text : c.last_message_text)?.toLowerCase().includes(needle)
       )
     })
-  }, [convs, filter, search, selfAgentId])
+  }, [convs, filter, search, selfAgentId, channel])
 
   const active = convs?.find((c) => c.id === activeId) ?? null
   const win = sessionWindow(active?.last_inbound_at)
+  const byEmail = channel === 'email'
+  const lastSubject = [...messages].reverse().find((m) => m.email_subject)?.email_subject
+  const subjectText = subject ?? replySubject(lastSubject)
+  /** Why nothing can be sent from here, or null. */
+  const blocked = byEmail
+    ? !emailReady ? 'Email is not connected yet' : !active?.contacts?.email ? 'No email address is saved for this contact' : null
+    : !active?.contacts?.phone ? 'No phone number is saved for this contact'
+    : !win.open ? 'Window expired — send a template to re-open' : null
 
   /* ------------------------------ actions ----------------------------- */
 
   async function send() {
     const text = draft.trim()
     if (!text || !activeId || sending) return
+    if (mode === 'reply' && byEmail && !subjectText.trim()) {
+      toast('Write a subject first', 'red')
+      return
+    }
 
     setSending(true)
-    const kind = mode === 'note' ? 'note' : 'text'
+    const kind = mode === 'note' ? 'note' : byEmail ? 'email' : 'text'
+    const wholeText = `${activeId} ${subjectText} ${text}`
+    if (requestRef.current.text !== wholeText) requestRef.current = { text: wholeText, id: crypto.randomUUID() }
     const optimisticId = `tmp-${Date.now()}`
 
     if (kind === 'text') {
@@ -254,11 +328,13 @@ export function InboxClient({
       const res = await fetch(`/api/conversations/${activeId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, body: text }),
+        body: JSON.stringify({ kind, body: text, ...(kind === 'email' ? { subject: subjectText, request_id: requestRef.current.id } : {}) }),
       })
       const json = await res.json()
 
       if (!res.ok) {
+        // An email can be long; never make somebody write it again.
+        if (kind === 'email') setDraft(text)
         setMessages((prev) =>
           prev.map((m) =>
             m.id === optimisticId ? { ...m, status: 'failed', error_message: json.error } : m
@@ -270,8 +346,13 @@ export function InboxClient({
       }
 
       setMessages((prev) => appendMessage(prev, json.message, optimisticId))
+      if (kind === 'email') {
+        setSubject(null)
+        toast('Email sent')
+      }
       loadConversations()
     } catch (e: any) {
+      if (kind === 'email') setDraft(text)
       setMessages((prev) =>
         prev.map((m) => (m.id === optimisticId ? { ...m, status: 'failed', error_message: e.message } : m))
       )
@@ -404,6 +485,32 @@ export function InboxClient({
             )}
           </div>
 
+          <div className="px-3.5 pb-2.5" role="tablist" aria-label="Inbox">
+            <div className="flex rounded-lg p-0.5" style={{ background: 'var(--w-canvas)', border: '1px solid var(--w-border)' }}>
+              {CHANNELS.map(([key, label]) => (
+                <button
+                  key={key}
+                  role="tab"
+                  aria-selected={channel === key}
+                  onClick={() => showInbox(key)}
+                  className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 py-1.5 text-[12.5px] font-semibold"
+                  style={{
+                    background: channel === key ? 'var(--w-card)' : 'transparent',
+                    color: channel === key ? 'var(--w-text)' : 'var(--w-muted)',
+                    boxShadow: channel === key ? '0 1px 2px rgba(16,24,40,.12)' : 'none',
+                  }}
+                >
+                  {label}
+                  {unread[key] > 0 && (
+                    <span className="rounded-full px-[6px] py-px text-[10.5px] font-bold text-white" style={{ background: '#16A34A' }}>
+                      {unread[key] > 99 ? '99+' : unread[key]}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="px-3.5 pb-2">
             <div
               className="flex items-center gap-2 rounded-lg border px-3 py-[7px]"
@@ -449,15 +556,17 @@ export function InboxClient({
               <div className="px-5 py-10 text-center text-[13px]" style={{ color: 'var(--w-muted)' }}>
                 {search || filter !== 'All'
                   ? 'No conversations match this filter.'
-                  : 'No conversations yet. They appear here the moment someone messages your WhatsApp number.'}
+                  : byEmail
+                    ? 'No emails yet. Emails you send or receive appear here, including the ones a flow sends.'
+                    : 'No conversations yet. They appear here the moment someone messages your WhatsApp number.'}
               </div>
             )}
 
             {filtered?.map((c) => {
               const isActive = c.id === activeId
-              const name = c.contacts?.name || formatPhone(c.contacts?.phone)
-              const colors = avatarColors(c.contacts?.phone ?? c.id)
+              const colors = avatarColors(c.contacts?.phone || c.id)
               const w = sessionWindow(c.last_inbound_at)
+              const waiting = byEmail ? c.email_unread : c.unread_count
 
               return (
                 <div
@@ -488,35 +597,39 @@ export function InboxClient({
                     className="flex h-9 w-9 min-w-9 items-center justify-center rounded-full text-[12px] font-bold"
                     style={{ background: colors.bg, color: colors.fg }}
                   >
-                    {initialsOf(c.contacts?.name, c.contacts?.phone)}
+                    {initialsOf(c.contacts?.name || c.contacts?.email, c.contacts?.phone)}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-[13.5px] font-semibold">{name}</span>
+                      <span className="truncate text-[13.5px] font-semibold">{contactLabel(c.contacts)}</span>
                       <span className="shrink-0 text-[11px]" style={{ color: 'var(--w-muted)' }}>
-                        {relTime(c.last_message_at)}
+                        {relTime(byEmail ? c.email_last_at : c.last_message_at)}
                       </span>
                     </span>
                     <span className="mt-0.5 flex items-center justify-between gap-2">
                       <span className="truncate text-[12px]" style={{ color: 'var(--w-muted)' }}>
-                        {c.last_message_text || 'No messages yet'}
+                        {(byEmail ? c.email_last_text : c.last_message_text) || 'No messages yet'}
                       </span>
-                      {c.unread_count > 0 && (
+                      {waiting > 0 && (
                         <span
                           className="shrink-0 rounded-full px-[6px] py-px text-[10.5px] font-bold text-white"
                           style={{ background: '#22C55E' }}
                         >
-                          {c.unread_count}
+                          {waiting}
                         </span>
                       )}
                     </span>
                     <span className="mt-1 flex flex-wrap items-center gap-1">
-                      <span
-                        className="text-[10.5px] font-semibold"
-                        style={{ color: w.open ? '#16A34A' : 'var(--w-muted)' }}
-                      >
-                        ⏱ {w.label}
-                      </span>
+                      {byEmail ? (
+                        c.contacts?.name && <span className="truncate text-[10.5px]" style={{ color: 'var(--w-muted)' }}>{c.contacts.email}</span>
+                      ) : (
+                        <span
+                          className="text-[10.5px] font-semibold"
+                          style={{ color: w.open ? '#16A34A' : 'var(--w-muted)' }}
+                        >
+                          ⏱ {w.label}
+                        </span>
+                      )}
                       {(c.labels ?? []).slice(0, 2).map((l) => (
                         <span
                           key={l}
@@ -566,19 +679,29 @@ export function InboxClient({
                   className="flex h-[34px] w-[34px] items-center justify-center rounded-full text-[12px] font-bold"
                   style={{ background: '#F0FDF4', color: '#16A34A' }}
                 >
-                  {initialsOf(active.contacts?.name, active.contacts?.phone)}
+                  {initialsOf(active.contacts?.name || active.contacts?.email, active.contacts?.phone)}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[14px] font-bold">
-                    {active.contacts?.name || formatPhone(active.contacts?.phone)}
+                    {contactLabel(active.contacts)}
                   </div>
                   <div
                     className="truncate text-[11.5px]"
                     style={{ fontFamily: "'JetBrains Mono', monospace", color: 'var(--w-muted)' }}
                   >
-                    +{active.contacts?.phone}
+                    {byEmail ? active.contacts?.email : contactAddress(active.contacts)}
                   </div>
                 </div>
+
+                {(byEmail ? active.contacts?.phone : active.contacts?.email) && (
+                  <button
+                    onClick={() => openConversation(active.id, byEmail ? 'whatsapp' : 'email')}
+                    className="cursor-pointer whitespace-nowrap border-0 bg-transparent text-[12px] font-semibold"
+                    style={{ color: '#16A34A' }}
+                  >
+                    {byEmail ? 'WhatsApp' : 'Email'} ›
+                  </button>
+                )}
 
                 <select
                   value={active.assigned_to ?? ''}
@@ -639,7 +762,7 @@ export function InboxClient({
                   ))}
                 </div>
 
-                {!win.open && messages.length > 0 && (
+                {!byEmail && !win.open && messages.length > 0 && (
                   <div className="mt-4 flex justify-center">
                     <div
                       className="max-w-md rounded-[10px] border px-3.5 py-2.5 text-center text-[12.5px]"
@@ -696,6 +819,7 @@ export function InboxClient({
 
                 <AiBar
                   conversationId={active.id}
+                  channel={channel}
                   refreshKey={messages.length}
                   onUse={(text) => {
                     setMode('reply')
@@ -734,21 +858,39 @@ export function InboxClient({
                   </span>
                 </div>
 
+                {byEmail && mode === 'reply' && !blocked && (
+                  <input
+                    aria-label="Subject"
+                    placeholder="Subject"
+                    value={subjectText}
+                    onChange={(e) => setSubject(e.target.value)}
+                    className="mb-2 w-full rounded-xl border px-3 py-2 text-[13px] font-semibold outline-none"
+                    style={{ background: 'var(--w-canvas)', borderColor: 'var(--w-border)' }}
+                  />
+                )}
+                {byEmail && !emailReady && (
+                  <div className="mb-2 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
+                    Email is not connected yet. <Link href="/leads?tab=setup" style={{ color: '#16A34A' }}>Set it up in B2B leads › Setup</Link>
+                  </div>
+                )}
+
                 <div
-                  className="flex items-end gap-2 rounded-xl border px-2.5 py-2"
+                  className={`flex items-end gap-2 rounded-xl border px-2.5 py-2 ${byEmail && mode === 'reply' ? 'flex-wrap' : ''}`}
                   style={{
                     background: mode === 'note' ? '#FEF9C3' : 'var(--w-canvas)',
                     borderColor: mode === 'note' ? '#FDE047' : 'var(--w-border)',
                   }}
                 >
-                  <button
-                    title="Templates"
-                    onClick={() => setTemplateOpen(true)}
-                    className="cursor-pointer border-0 bg-transparent p-1"
-                    style={{ color: 'var(--w-muted)' }}
-                  >
-                    <IconTemplates size={18} />
-                  </button>
+                  {!byEmail && (
+                    <button
+                      title="Templates"
+                      onClick={() => setTemplateOpen(true)}
+                      className="cursor-pointer border-0 bg-transparent p-1"
+                      style={{ color: 'var(--w-muted)' }}
+                    >
+                      <IconTemplates size={18} />
+                    </button>
+                  )}
                   <button
                     title="Emoji"
                     onClick={() => setDraft((d) => `${d}🙂`)}
@@ -770,21 +912,21 @@ export function InboxClient({
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      // An email has paragraphs, so there Enter is a new line.
+                      const go = byEmail && mode === 'reply' ? e.ctrlKey || e.metaKey : !e.shiftKey
+                      if (e.key === 'Enter' && go) {
                         e.preventDefault()
                         send()
                       }
                     }}
-                    rows={1}
-                    disabled={mode === 'reply' && !win.open}
+                    rows={byEmail && mode === 'reply' ? 5 : 1}
+                    disabled={mode === 'reply' && !!blocked}
                     placeholder={
                       mode === 'note'
                         ? 'Write an internal note — use @ to mention an agent'
-                        : win.open
-                          ? 'Type a message…'
-                          : 'Window expired — send a template to re-open'
+                        : blocked ?? (byEmail ? 'Write your email… Ctrl + Enter sends it' : 'Type a message…')
                     }
-                    className="max-h-32 min-h-[24px] flex-1 resize-none border-0 bg-transparent text-[13.5px] outline-none disabled:cursor-not-allowed"
+                    className={`max-h-56 min-h-[24px] resize-none border-0 bg-transparent text-[13.5px] outline-none disabled:cursor-not-allowed ${byEmail && mode === 'reply' ? 'order-first w-full px-1' : 'flex-1'}`}
                   />
 
                   <Button
@@ -792,8 +934,8 @@ export function InboxClient({
                     size="sm"
                     onClick={send}
                     loading={sending}
-                    disabled={!draft.trim() || (mode === 'reply' && !win.open)}
-                    style={{ borderRadius: 999, padding: '7px 10px' }}
+                    disabled={!draft.trim() || (mode === 'reply' && !!blocked)}
+                    style={{ borderRadius: 999, padding: '7px 10px', marginLeft: 'auto' }}
                   >
                     <IconSend size={15} />
                   </Button>
@@ -822,12 +964,12 @@ export function InboxClient({
       />
 
       <NewChatModal
+        channel={channel}
         open={newChatOpen}
         onClose={() => setNewChatOpen(false)}
         onCreated={async (id) => {
           setNewChatOpen(false)
-          await loadConversations()
-          openConversation(id)
+          await openConversation(id)
         }}
       />
     </div>
@@ -861,8 +1003,20 @@ function Ticks({ status }: { status: string }) {
   return null
 }
 
+const MAIL_STATUS: Record<string, string> = { sending: 'Sending…', sent: 'Sent', delivered: 'Delivered', read: 'Opened', failed: 'Not delivered' }
+
+/** Who wrote it, when it was not a person from the team. */
+function sourceOf(m: Msg): string | null {
+  if (m.sender_type === 'customer') return m.email_meta?.auto ? 'Automatic reply' : null
+  if (m.automation === 'ai') return 'AI agent'
+  if (m.automation) return `Flow · ${kindTitle(m.automation)}`
+  return m.sender_type === 'bot' ? 'Automatic' : null
+}
+
 function MessageBubble({ message: m, showDivider }: { message: Msg; showDivider: boolean }) {
   const outbound = m.sender_type !== 'customer'
+  const mail = m.channel === 'email'
+  const source = sourceOf(m)
   const time = new Date(m.created_at).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
 
   return (
@@ -895,7 +1049,7 @@ function MessageBubble({ message: m, showDivider }: { message: Msg; showDivider:
           <div
             className={outbound ? 'wbubout' : 'wbubin'}
             style={{
-              maxWidth: '72%',
+              maxWidth: mail ? '86%' : '72%',
               background: outbound ? 'var(--w-bubble-out)' : 'var(--w-bubble-in)',
               color: '#111827',
               borderRadius: 10,
@@ -940,20 +1094,31 @@ function MessageBubble({ message: m, showDivider }: { message: Msg; showDivider:
               </div>
             )}
 
-            {m.template_name && (
-              <div className="mb-1 text-[10.5px] font-bold uppercase tracking-[.04em]" style={{ opacity: 0.55 }}>
-                Template · {m.template_name}
+            {(source || m.template_name) && (
+              <div className="mb-1 text-[11px] font-semibold" style={{ opacity: 0.6 }}>
+                {[source, m.template_name && `Template ${m.template_name}`].filter(Boolean).join(' · ')}
               </div>
             )}
 
-            <div className="whitespace-pre-wrap break-words text-[13.5px] leading-snug">{m.content}</div>
+            {mail && m.email_subject && m.content_type === 'text' && (
+              <div className="mb-1 break-words text-[13.5px] font-bold leading-snug">{m.email_subject}</div>
+            )}
+
+            <div className={`whitespace-pre-wrap break-words text-[13.5px] ${mail ? 'leading-relaxed' : 'leading-snug'}`}>{m.content}</div>
+
+            {m.email_meta?.full && (
+              <details className="mt-1.5 text-[12px]">
+                <summary className="cursor-pointer" style={{ opacity: 0.65 }}>Show the whole email</summary>
+                <div className="mt-1 whitespace-pre-wrap break-words">{m.email_meta.full}</div>
+              </details>
+            )}
 
             <div className="mt-0.5 flex items-center justify-end gap-1 text-[10.5px]" style={{ opacity: 0.6 }}>
               {time}
-              {outbound && <Ticks status={m.status} />}
+              {outbound && (mail ? <span>· {MAIL_STATUS[m.status] ?? m.status}</span> : <Ticks status={m.status} />)}
             </div>
 
-            {(m.status === 'failed' || !outbound) && m.error_message && (
+            {(m.status === 'failed' || !outbound || mail) && m.error_message && (
               <div className="mt-1 text-[11px]" style={{ color: '#B91C1C' }}>
                 {m.error_message}
               </div>
@@ -1018,17 +1183,17 @@ function ContactPanel({
           className="mx-auto mb-2.5 flex h-14 w-14 items-center justify-center rounded-full text-[18px] font-bold"
           style={{ background: '#F0FDF4', color: '#16A34A' }}
         >
-          {initialsOf(conversation.contacts?.name, conversation.contacts?.phone)}
+          {initialsOf(conversation.contacts?.name || conversation.contacts?.email, conversation.contacts?.phone)}
         </span>
-        <div className="text-[15px] font-bold">
-          {conversation.contacts?.name || formatPhone(conversation.contacts?.phone)}
-        </div>
-        <div className="text-[12px]" style={{ fontFamily: "'JetBrains Mono', monospace", color: 'var(--w-muted)' }}>
-          +{conversation.contacts?.phone}
-        </div>
-        {c?.email && (
+        <div className="break-words text-[15px] font-bold">{contactLabel(conversation.contacts)}</div>
+        {conversation.contacts?.phone && (
+          <div className="text-[12px]" style={{ fontFamily: "'JetBrains Mono', monospace", color: 'var(--w-muted)' }}>
+            {formatPhone(conversation.contacts.phone)}
+          </div>
+        )}
+        {conversation.contacts?.email && (
           <div className="truncate text-[12px]" style={{ color: 'var(--w-muted)' }}>
-            {c.email}
+            {conversation.contacts.email}
           </div>
         )}
 
@@ -1379,18 +1544,27 @@ function countVariables(body: string) {
 }
 
 function NewChatModal({
+  channel,
   open,
   onClose,
   onCreated,
 }: {
+  channel: Channel
   open: boolean
   onClose: () => void
   onCreated: (conversationId: string) => void
 }) {
-  const [phone, setPhone] = useState('')
+  const [address, setAddress] = useState('')
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const byEmail = channel === 'email'
+
+  // A number typed for one inbox means nothing in the other.
+  useEffect(() => {
+    setAddress('')
+    setError('')
+  }, [channel])
 
   async function create() {
     setError('')
@@ -1399,7 +1573,7 @@ function NewChatModal({
       const res = await fetch('/api/conversations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, name }),
+        body: JSON.stringify({ [byEmail ? 'email' : 'phone']: address, name }),
       })
       const json = await res.json()
       if (!res.ok) {
@@ -1407,7 +1581,7 @@ function NewChatModal({
         return
       }
       onCreated(json.conversation_id)
-      setPhone('')
+      setAddress('')
       setName('')
     } finally {
       setBusy(false)
@@ -1418,27 +1592,28 @@ function NewChatModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="New conversation"
+      title={byEmail ? 'New email' : 'New WhatsApp chat'}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={create} disabled={!phone.trim()}>
-            Start chat
+          <Button variant="primary" loading={busy} onClick={create} disabled={!address.trim()}>
+            {byEmail ? 'Write email' : 'Start chat'}
           </Button>
         </>
       }
     >
       <label className="mb-3 block">
-        <span className="mb-1.5 block text-[12.5px] font-medium">Phone number</span>
+        <span className="mb-1.5 block text-[12.5px] font-medium">{byEmail ? 'Email address' : 'Phone number'}</span>
         <input
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          placeholder="+34 600 123 456"
+          type={byEmail ? 'email' : 'tel'}
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          placeholder={byEmail ? 'nombre@negocio.es' : '+34 600 123 456'}
           className="w-full rounded-lg border px-3 py-2 text-[13px] outline-none"
           style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }}
         />
         <span className="mt-1 block text-[11.5px]" style={{ color: 'var(--w-muted)' }}>
-          Include the country code. Existing contacts are matched automatically, so replies land in the same
+          {byEmail ? '' : 'Include the country code. '}Existing contacts are matched automatically, so replies land in the same
           thread.
         </span>
       </label>
@@ -1456,9 +1631,11 @@ function NewChatModal({
           {error}
         </div>
       )}
-      <div className="mt-3 text-[12px]" style={{ color: 'var(--w-muted)' }}>
-        Outside the 24-hour window you can only open with an approved template.
-      </div>
+      {!byEmail && (
+        <div className="mt-3 text-[12px]" style={{ color: 'var(--w-muted)' }}>
+          Outside the 24-hour window you can only open with an approved template.
+        </div>
+      )}
     </Modal>
   )
 }

@@ -7,14 +7,15 @@ export const dynamic = 'force-dynamic'
 type Params = { params: Promise<{ id: string }> }
 
 /** What the AI bar above the message box needs. */
-export async function GET(_request: Request, { params }: Params) {
+export async function GET(request: Request, { params }: Params) {
   const { id } = await params
+  const channel = new URL(request.url).searchParams.get('channel') === 'email' ? 'email' : 'whatsapp'
   return withAuth(async ({ supabase, userId }) => {
     const conv = await supabase.from('conversations').select('ai_paused, assigned_to, contact_id').eq('id', id).maybeSingle()
     if (!conv.data) notFound('Conversation not found')
     const [config, draft, handoff, lead] = await Promise.all([
       supabase.from('chatbot_config').select('ai_enabled, ai_mode').eq('user_id', userId).maybeSingle(),
-      supabase.from('ai_replies').select('id, body, created_at').eq('conversation_id', id).eq('status', 'draft').order('created_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('ai_replies').select('id, body, created_at').eq('conversation_id', id).eq('channel', channel).eq('status', 'draft').order('created_at', { ascending: false }).limit(1).maybeSingle(),
       supabase.from('chatbot_handoffs').select('id, reason, summary, suggested_reply, created_at').eq('conversation_id', id).is('resolved_at', null).not('summary', 'is', null).order('created_at', { ascending: false }).limit(1).maybeSingle(),
       leadForContact(supabase, userId, conv.data.contact_id),
     ])

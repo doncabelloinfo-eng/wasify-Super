@@ -6,11 +6,15 @@ export const dynamic = 'force-dynamic'
 
 type Params = { params: Promise<{ id: string }> }
 
-/** Clear the unread badge and send blue ticks back to the customer. */
-export async function POST(_request: Request, { params }: Params) {
+/** Clear the unread badge and, on WhatsApp, send blue ticks back to the customer. */
+export async function POST(request: Request, { params }: Params) {
   const { id } = await params
 
   return withAuth(async ({ supabase, userId }) => {
+    if (new URL(request.url).searchParams.get('channel') === 'email') {
+      await supabase.from('conversations').update({ email_unread: 0 }).eq('id', id)
+      return { ok: true }
+    }
     await supabase.from('conversations').update({ unread_count: 0 }).eq('id', id)
 
     // Best-effort read receipt on the newest inbound message.
@@ -19,6 +23,7 @@ export async function POST(_request: Request, { params }: Params) {
       .select('message_id')
       .eq('conversation_id', id)
       .eq('sender_type', 'customer')
+      .eq('channel', 'whatsapp')
       .not('message_id', 'is', null)
       .order('created_at', { ascending: false })
       .limit(1)

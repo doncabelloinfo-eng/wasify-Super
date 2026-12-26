@@ -89,10 +89,11 @@ export async function runCleanup(db: any, userId: string, mode: 'report' | 'dele
   const contactIds = [...new Set(leads.map((l) => l.contact_id).filter(Boolean))] as string[]
   const lastActivity = new Map<string, string | null>()
   for (let i = 0; i < contactIds.length; i += 100) {
-    const { data, error } = await db.from('conversations').select('contact_id, last_message_at').in('contact_id', contactIds.slice(i, i + 100))
+    const { data, error } = await db.from('conversations').select('contact_id, last_message_at, email_last_at').in('contact_id', contactIds.slice(i, i + 100))
     // Without this we would not know which chats are active: stop, do not guess.
     if (error) throw new Error(`cleanup chats: ${error.message}`)
-    for (const c of data ?? []) lastActivity.set(c.contact_id, c.last_message_at)
+    // Both are ISO dates from the same database, so the later one sorts last.
+    for (const c of data ?? []) lastActivity.set(c.contact_id, [c.last_message_at, c.email_last_at].filter(Boolean).sort().pop() ?? null)
   }
 
   const plan = planCleanup(leads, lastActivity, { now, days })
@@ -158,7 +159,7 @@ export async function forgetLead(db: any, userId: string, contactId: string, own
   await db.from('contacts')
     .update({ name: null, email: null, company: null, city: null, postcode: null, chat_summary: null, chat_summary_at: null })
     .eq('id', contactId).eq('user_id', userId)
-  await db.from('conversations').update({ last_message_text: null, unread_count: 0, status: 'closed' }).eq('contact_id', contactId).eq('user_id', userId)
+  await db.from('conversations').update({ last_message_text: null, unread_count: 0, email_last_text: null, email_unread: 0, status: 'closed' }).eq('contact_id', contactId).eq('user_id', userId)
   await db.from('ai_replies').delete().eq('contact_id', contactId).eq('user_id', userId)
   await db.from('chatbot_handoffs').delete().eq('contact_id', contactId).eq('user_id', userId)
   const deals = own.map((l) => l.deal_id).filter(Boolean)

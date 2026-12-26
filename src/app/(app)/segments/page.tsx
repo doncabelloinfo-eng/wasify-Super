@@ -8,6 +8,7 @@ import {
 import { IconPlus, IconRefresh, IconSegments, IconTrash } from '@/components/icons'
 import { SegmentBuilder, emptyDefinition, useSegmentPreview, RfmPill } from '@/components/SegmentBuilder'
 import type { Segment, SegmentDefinition } from '@/lib/types'
+import { contactLabel } from '@/lib/phone'
 
 export default function SegmentsPage() {
   return (
@@ -275,7 +276,7 @@ function SegmentEditor({
                 className="rounded-full px-2 py-[2px] text-[11px]"
                 style={{ background: '#fff', color: '#15803D' }}
               >
-                {c.name || `+${c.phone}`}
+                {contactLabel(c)}
               </span>
             ))}
             {(count ?? 0) > 8 && (

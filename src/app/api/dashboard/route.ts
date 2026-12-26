@@ -32,10 +32,12 @@ export async function GET(request: Request) {
       supabase
         .from('messages')
         .select('id, status, sender_type, created_at, conversation_id, pricing_category, pricing_cost, contact_id')
+        .eq('channel', 'whatsapp')
         .gte('created_at', fromIso),
       supabase
         .from('messages')
         .select('id, status, sender_type, created_at')
+        .eq('channel', 'whatsapp')
         .gte('created_at', prevFromIso)
         .lt('created_at', fromIso),
       supabase.from('conversations').select('id, status, last_inbound_at, created_at'),

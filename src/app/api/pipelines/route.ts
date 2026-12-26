@@ -10,7 +10,7 @@ export async function GET() {
       supabase.from('pipeline_stages').select('*').order('position'),
       supabase
         .from('deals')
-        .select('*, contacts:contact_id (id, name, phone)')
+        .select('*, contacts:contact_id (id, name, phone, email)')
         .is('closed_at', null)
         .order('position'),
       supabase.from('agents').select('id, name'),

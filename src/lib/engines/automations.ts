@@ -99,6 +99,7 @@ async function isFirstInboundMessage(ctx: InboundCtx): Promise<boolean> {
     .select('id', { count: 'exact', head: true })
     .eq('conversation_id', ctx.conversationId)
     .eq('sender_type', 'customer')
+    .eq('channel', 'whatsapp')
   return (count ?? 0) <= 1
 }
 

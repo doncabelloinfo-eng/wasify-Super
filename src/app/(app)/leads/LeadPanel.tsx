@@ -2,14 +2,15 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import { Button, ErrorState, Input, Modal, Pill, Select, Skeleton, dateTime, useToast, type PillTone } from '@/components/ui'
-import { OFFER, SEGMENT_LABEL, STAGES, stageDef, stageIndex, type StageKey } from '@/lib/b2b/facts'
+import { Button, ErrorState, Input, Modal, Pill, Select, Skeleton, dateTime, money, useToast, type PillTone } from '@/components/ui'
+import { LEAD_SOURCE, OFFER, SEGMENT_LABEL, STAGES, isEmailKind, kindTitle, stageDef, stageIndex, type StageKey } from '@/lib/b2b/facts'
 import { mediaSrc } from '@/lib/whatsapp/media-ref'
 import { formatPhone } from '@/lib/phone'
 
 const FIELDS = ['business_name', 'segment', 'postal_code', 'link', 'address', 'tax_id', 'provinces', 'sales_points'] as const
 const JOB_TONE: Record<string, PillTone> = { done: 'green', failed: 'red', held: 'amber', pending: 'blue', running: 'blue', cancelled: 'gray' }
 const JOB_LABEL: Record<string, string> = { done: 'Sent', failed: 'Failed', held: 'Waiting for you', pending: 'Scheduled', running: 'Sending', cancelled: 'Cancelled' }
+const gidNumber = (gid: string) => gid.split('/').pop()
 const ZONE: Record<string, string> = { free: 'Free', taken: 'Taken — goes on the waiting list', unknown: 'Not checked' }
 
 export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
@@ -64,6 +65,8 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
 
   const lead = data?.lead
   const contact = lead?.contacts
+  /** The automatic account request, while it is not done. */
+  const request = !lead?.shopify_company_id && data?.jobs.find((j: any) => j.kind === 'SHOPIFY_REQUEST' && ['pending', 'running', 'failed'].includes(j.status))
   const title = lead ? lead.business_name || contact?.name || 'Lead' : 'Lead'
 
   return (
@@ -78,7 +81,10 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
             {contact?.opt_in_status === 'opted_out' && <Pill tone="red">Said STOP</Pill>}
             <span style={{ color: 'var(--w-muted)' }}>{[contact?.name, contact?.phone && formatPhone(contact.phone), contact?.email].filter(Boolean).join(' · ') || 'No contact details'}</span>
             {data.conversation_id && (
-              <Link href={`/inbox?c=${data.conversation_id}`} className="ml-auto font-semibold no-underline" style={{ color: '#16A34A' }}>Open chat ›</Link>
+              <span className="ml-auto flex gap-3">
+                {contact?.phone && <Link href={`/inbox?c=${data.conversation_id}`} className="font-semibold no-underline" style={{ color: '#16A34A' }}>WhatsApp ›</Link>}
+                {contact?.email && <Link href={`/inbox?c=${data.conversation_id}&ch=email`} className="font-semibold no-underline" style={{ color: '#16A34A' }}>Email ›</Link>}
+              </span>
             )}
           </div>
 
@@ -139,7 +145,8 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
               {data.jobs.filter((j: any) => j.text).map((j: any) => (
                 <div key={j.id} className="rounded-lg border px-3 py-2.5" style={{ borderColor: 'var(--w-border)' }}>
                   <div className="flex flex-wrap items-center gap-2">
-                    <b>{j.kind}</b>
+                    <b>{kindTitle(j.kind)}</b>
+                    <Pill tone={isEmailKind(j.kind) ? 'blue' : 'gray'}>{isEmailKind(j.kind) ? 'Email' : 'WhatsApp'}</Pill>
                     <Pill tone={JOB_TONE[j.status]}>{JOB_LABEL[j.status]}</Pill>
                     <span className="text-[12px]" style={{ color: 'var(--w-muted)' }}>{dateTime(j.status === 'done' || j.status === 'cancelled' ? j.updated_at : j.run_after)}</span>
                     {['held', 'pending', 'failed'].includes(j.status) && (
@@ -183,26 +190,44 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
             </div>
           </Section>
 
-          {lead.verified_at && (
-            <Section title="Shopify">
-              <div className="flex flex-wrap items-center gap-2">
-                {lead.shopify_customer_id ? <Pill tone="green">Customer saved</Pill> : (
-                  <Button loading={busy === 'shopify'} onClick={() => call('POST', { action: 'shopify' }, 'shopify', 'Customer saved in Shopify')}>Save as customer</Button>
-                )}
-                {lead.shopify_company_id ? <Pill tone="green">Company created</Pill> : confirming === 'company' ? (
-                  <>
-                    <span>Create {lead.business_name} as a company, without permission to order?</span>
-                    <Button variant="primary" loading={busy === 'company'} onClick={() => call('POST', { action: 'company' }, 'company')}>Create</Button>
-                    <Button variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
-                  </>
-                ) : lead.shopify_customer_id ? <Button onClick={() => setConfirming('company')}>Create company</Button> : null}
+          <Section title="Shopify">
+            <div className="flex flex-wrap items-center gap-2">
+              {lead.shopify_customer_id ? <Pill tone="green">Customer saved</Pill> : lead.verified_at && (
+                <Button loading={busy === 'shopify'} onClick={() => call('POST', { action: 'shopify' }, 'shopify', 'Customer saved in Shopify')}>Save as customer</Button>
+              )}
+              {lead.account_active_at ? <Pill tone="green">Account approved</Pill> : lead.shopify_company_id ? <Pill tone="amber">Account waiting for your approval</Pill> : confirming === 'company' ? (
+                <>
+                  <span>Create {lead.business_name || contact?.name} as a company, without permission to order?</span>
+                  <Button variant="primary" loading={busy === 'company'} onClick={() => call('POST', { action: 'company' }, 'company')}>Create</Button>
+                  <Button variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
+                </>
+              ) : <Button onClick={() => setConfirming('company')}>Request company account</Button>}
+              {lead.shopify_company_id && data.admin_url && (
+                <a href={`${data.admin_url}/companies/${gidNumber(lead.shopify_company_id)}`} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: '#16A34A' }}>Open in Shopify ›</a>
+              )}
+            </div>
+            {request && <p className="mt-2 text-[12px]" style={{ color: request.status === 'failed' ? '#DC2626' : 'var(--w-muted)' }}>{request.status === 'failed' ? `The automatic request failed: ${request.last_error}` : 'The account request is on its way.'}</p>}
+          </Section>
+
+          {data.orders.length > 0 && (
+            <Section title="Orders">
+              <div className="flex flex-col gap-1.5">
+                {data.orders.map((o: any) => (
+                  <div key={o.id} className="flex flex-wrap items-center gap-2">
+                    <a href={data.admin_url ? `${data.admin_url}/orders/${o.shopify_order_id}` : undefined} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: '#16A34A' }}>{o.order_number ?? 'Order'}</a>
+                    <span>{Number(o.total) > 0 ? money(o.total, o.currency ?? 'EUR') : 'Free kit'}</span>
+                    <Pill tone={o.cancelled_at ? 'gray' : o.shipped_at ? 'green' : o.paid_at ? 'blue' : 'amber'}>{o.cancelled_at ? 'Cancelled' : o.shipped_at ? 'Shipped' : o.paid_at ? 'Paid' : Number(o.total) > 0 ? 'Not paid' : 'Not shipped'}</Pill>
+                    {o.tracking_url && <a href={o.tracking_url} target="_blank" rel="noreferrer">Tracking</a>}
+                    <span className="text-[12px]" style={{ color: 'var(--w-muted)' }}>{dateTime(o.ordered_at)}</span>
+                  </div>
+                ))}
               </div>
             </Section>
           )}
 
           <Section title="Where it came from">
             <div style={{ color: 'var(--w-muted)' }}>
-              {[lead.campaign_name, lead.adset_name, lead.ad_name, lead.form_name].filter(Boolean).join(' › ') || (lead.source === 'whatsapp' ? 'Wrote on WhatsApp' : 'Meta form')} · {dateTime(lead.submitted_at ?? lead.created_at)}
+              {[lead.campaign_name, lead.adset_name, lead.ad_name, lead.form_name].filter(Boolean).join(' › ') || (LEAD_SOURCE[lead.source]?.long ?? 'Meta form')} · {dateTime(lead.submitted_at ?? lead.created_at)}
               {lead.consent && ' · accepted to be contacted'}
             </div>
             {lead.raw_answers?.length > 0 && (

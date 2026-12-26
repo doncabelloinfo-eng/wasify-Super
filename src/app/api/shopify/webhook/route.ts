@@ -11,6 +11,7 @@ import { phonesMatch, sanitizePhone, extractShopifyPhone } from '@/lib/phone'
 import { removeFilesOf } from '@/lib/whatsapp/media'
 import { forgetLead } from '@/lib/b2b/cleanup'
 import { cancelJobs } from '@/lib/b2b/jobs'
+import { handleB2bFulfillment, handleB2bOrder, handleCompanyApproved, handleCompanyContact } from '@/lib/b2b/orders'
 
 const CONSUMER_TOPICS = /^(orders|checkouts|carts|fulfillments|products|inventory_levels|customers)\//
 
@@ -63,6 +64,18 @@ export async function POST(request: Request) {
   // Resolving those by domain alone is what makes erasure actually happen.
   const isCompliance = (COMPLIANCE_TOPICS as readonly string[]).includes(topic)
   const config = isCompliance ? await tenantByStoreDomain(db, domain) : await configByStoreDomain(domain)
+
+  // An order or a parcel of a B2B lead matters whatever the switch below says.
+  if (config && !isCompliance) {
+    try {
+      if (topic.startsWith('orders/')) await handleB2bOrder(db, config.user_id, payload)
+      else if (topic.startsWith('fulfillments/')) await handleB2bFulfillment(db, config.user_id, payload)
+    } catch (e) {
+      console.error('[shopify-webhook] B2B', topic, e)
+      // Every step in there can be repeated, so let Shopify send it again.
+      return NextResponse.json({ received: false, retry: true }, { status: 500 })
+    }
+  }
 
   // B2B only: acknowledge and forget. Not even the log keeps the payload —
   // it is a consumer's name, address and basket.
@@ -181,6 +194,16 @@ async function handleTopic(db: any, config: any, topic: string, payload: any) {
         },
         { onConflict: 'user_id,shopify_fulfillment_id' }
       )
+      return
+    }
+
+    /* ---------------------------- B2B accounts ------------------------- */
+    case 'company_contacts/create': {
+      await handleCompanyContact(db, userId, payload)
+      return
+    }
+    case 'company_contact_roles/assign': {
+      await handleCompanyApproved(db, userId, payload)
       return
     }
 

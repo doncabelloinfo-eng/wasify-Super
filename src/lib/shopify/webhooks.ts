@@ -6,6 +6,7 @@ import { adminGraphql } from './admin'
  * orders/*        → COD confirmation + order mirror
  * checkouts/*     → abandoned cart recovery intake
  * fulfillments/*  → delivery status in the contact drawer
+ * company_*       → wholesale account requested and approved (B2B leads)
  * app/uninstalled → mark the connection dead instead of failing silently
  */
 export const WEBHOOK_TOPICS = [
@@ -16,6 +17,9 @@ export const WEBHOOK_TOPICS = [
   'checkouts/update',
   'fulfillments/create',
   'fulfillments/update',
+  // B2B: a new wholesale account request, and its approval by a person.
+  'company_contacts/create',
+  'company_contact_roles/assign',
   'app/uninstalled',
 ] as const
 
@@ -89,6 +93,9 @@ export function graphqlTopic(topic: string): string {
 
 /** `ORDERS_CREATE` → `orders/create`, so callers keep speaking REST topics. */
 export function restTopic(topic: string): string {
+  // COMPANY_CONTACT_ROLES_ASSIGN has more than one underscore that stays one.
+  const known = WEBHOOK_TOPICS.find((t) => graphqlTopic(t) === String(topic).toUpperCase())
+  if (known) return known
   const lower = String(topic).toLowerCase()
   const cut = lower.lastIndexOf('_')
   return cut < 0 ? lower : `${lower.slice(0, cut).replace(/_/g, '/')}/${lower.slice(cut + 1)}`
