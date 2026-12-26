@@ -153,19 +153,3 @@ export async function registerPhoneNumber(phoneNumberId: string, token: string, 
     body: JSON.stringify({ messaging_product: 'whatsapp', pin }),
   })
 }
-
-/** Download inbound media and return it as a data URL we can store/serve. */
-export async function fetchMediaUrl(mediaId: string, token: string): Promise<string | null> {
-  const meta = await graphFetch<{ url: string; mime_type: string }>(mediaId, token)
-  if (!meta.ok) return null
-  try {
-    const res = await fetch(meta.data.url, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' })
-    if (!res.ok) return null
-    const buf = Buffer.from(await res.arrayBuffer())
-    // Keep small media inline; anything large is left to be re-fetched on demand.
-    if (buf.length > 4 * 1024 * 1024) return null
-    return `data:${meta.data.mime_type};base64,${buf.toString('base64')}`
-  } catch {
-    return null
-  }
-}

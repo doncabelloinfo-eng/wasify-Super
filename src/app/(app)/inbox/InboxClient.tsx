@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { supabaseBrowser } from '@/lib/supabase/client'
 import { appendMessage, sessionWindow } from '@/lib/window'
+import { mediaSrc } from '@/lib/whatsapp/media-ref'
 import { avatarColors, formatPhone, initialsOf } from '@/lib/phone'
 import { Button, Modal, Pill, money, relTime, useToast } from '@/components/ui'
 import {
@@ -882,7 +883,7 @@ function MessageBubble({ message: m, showDivider }: { message: Msg; showDivider:
               // thread must show what the customer actually received.
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={m.media_url}
+                src={mediaSrc(m) ?? undefined}
                 alt={m.media_filename || 'image'}
                 className="mb-1 max-h-64 rounded-md"
                 style={{ maxWidth: '100%' }}
@@ -901,6 +902,16 @@ function MessageBubble({ message: m, showDivider }: { message: Msg; showDivider:
                   </span>
                   <span className="block text-[11px] opacity-70">{m.media_mime || ''}</span>
                 </span>
+                {mediaSrc(m) && (
+                  <a
+                    href={mediaSrc(m)!}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="ml-auto text-[12px] font-semibold underline"
+                  >
+                    Open
+                  </a>
+                )}
               </div>
             )}
 
@@ -917,7 +928,7 @@ function MessageBubble({ message: m, showDivider }: { message: Msg; showDivider:
               {outbound && <Ticks status={m.status} />}
             </div>
 
-            {m.status === 'failed' && m.error_message && (
+            {(m.status === 'failed' || !outbound) && m.error_message && (
               <div className="mt-1 text-[11px]" style={{ color: '#B91C1C' }}>
                 {m.error_message}
               </div>

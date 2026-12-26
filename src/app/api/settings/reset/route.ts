@@ -1,4 +1,5 @@
-import { withAuth, jsonBody, badRequest } from '@/lib/api'
+import { withAuth, jsonBody, badRequest, type Ctx } from '@/lib/api'
+import { MEDIA_BUCKET } from '@/lib/whatsapp/media-ref'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -10,7 +11,8 @@ export const maxDuration = 60
  *
  * Deliberately narrow. Deleted: contacts (and everything hanging off them),
  * conversations + messages, tags, templates, broadcasts with their reports,
- * import history, COD confirmations, recovery tracking, webhook event log.
+ * import history, COD confirmations, recovery tracking, webhook event log,
+ * and the photos, voice notes and documents customers sent.
  * KEPT: Shopify data (orders/products/checkouts — the store didn't change),
  * flow/automation/chatbot definitions, segment definitions, custom-field
  * definitions, credentials and settings, and the SUPPRESSION LIST — people
@@ -45,6 +47,11 @@ export async function POST(request: Request) {
     }
 
     const removed: Record<string, number> = {}
+
+    // Files first: once the messages are gone nothing points at them, and a
+    // customer's photo would sit in storage with no way to find it.
+    removed.files = await removeStoredFiles(supabase, userId)
+
     for (const table of WIPE_ORDER) {
       const { count, error } = await supabase
         .from(table)
@@ -61,4 +68,22 @@ export async function POST(request: Request) {
 
     return { ok: true, removed }
   })
+}
+
+async function removeStoredFiles(supabase: Ctx['supabase'], userId: string): Promise<number> {
+  const bucket = supabase.storage.from(MEDIA_BUCKET)
+  let total = 0
+
+  for (;;) {
+    const { data: files, error } = await bucket.list(userId, { limit: 1000 })
+    if (error) badRequest(`Stopped at stored files: ${error.message} — nothing else was touched.`)
+    if (!files?.length) return total
+
+    const { data: gone, error: removeError } = await bucket.remove(files.map((f) => `${userId}/${f.name}`))
+    // An empty result means the delete was refused; looping again would never end.
+    if (removeError || !gone?.length) {
+      badRequest(`Stopped at stored files: ${removeError?.message ?? 'delete was refused'} — nothing else was touched.`)
+    }
+    total += gone.length
+  }
 }

@@ -2,7 +2,7 @@ import { sendTemplate, resolveApprovedTemplate } from '@/lib/whatsapp/send'
 import { templateShape, paramMismatch } from '@/lib/whatsapp/template-params'
 import { getShopifyConfig } from '@/lib/shopify/admin'
 import { generateDiscountCodeForContact } from './discounts'
-import { matchesKeyword, type InboundCtx } from './types'
+import { matchesKeyword, normalize, type InboundCtx } from './types'
 import { findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
 import { extractShopifyPhone, phonesMatch } from '@/lib/phone'
 
@@ -611,14 +611,27 @@ async function mirrorToThread(
  * Deliberately does NOT touch COD confirmations — those are transactional
  * and the customer still needs to confirm their order.
  */
+const DEFAULT_STOP_KEYWORDS = ['stop', 'baja', 'parar', 'unsubscribe']
+
+/**
+ * The stop word this message contains, if any.
+ *
+ * "Planta baja" is part of an ordinary Spanish address and "temporada baja"
+ * is low season. A stop now silences every automatic reply, so someone
+ * sending their delivery address must not be read as opting out.
+ */
+export function findStopKeyword(text: string, keywords?: string[] | null): string | null {
+  const cleaned = normalize(text).replace(/(planta|temporada) baja/g, ' ')
+  const list = keywords?.length ? keywords : DEFAULT_STOP_KEYWORDS
+  return list.find((k) => matchesKeyword(cleaned, k)) ?? null
+}
+
 export async function handleRecoveryOptOut(ctx: InboundCtx): Promise<boolean> {
   const { db, userId, contactId, text } = ctx
   if (!text?.trim()) return false
 
   const config = await getShopifyConfig(userId)
-  const keywords: string[] = config?.recovery_stop_keywords ?? ['stop', 'baja', 'parar', 'unsubscribe']
-
-  const matched = keywords.find((k) => matchesKeyword(text, k))
+  const matched = findStopKeyword(text, config?.recovery_stop_keywords)
   if (!matched) return false
 
   const now = new Date().toISOString()
@@ -635,7 +648,16 @@ export async function handleRecoveryOptOut(ctx: InboundCtx): Promise<boolean> {
     .update({ opt_in_status: 'opted_out', opt_out_at: now, accepts_marketing: false })
     .eq('id', contactId)
 
-  await db.from('suppression_list').upsert(
+  // Anything already queued for this person would otherwise still go out.
+  await db.from('automation_pending').delete().eq('user_id', userId).eq('contact_id', contactId)
+  await db
+    .from('flow_runs')
+    .update({ status: 'abandoned', ended_at: now })
+    .eq('user_id', userId)
+    .eq('contact_id', contactId)
+    .eq('status', 'active')
+
+  const { error: suppressError } = await db.from('suppression_list').upsert(
     {
       user_id: userId,
       phone: ctx.phone,
@@ -649,6 +671,7 @@ export async function handleRecoveryOptOut(ctx: InboundCtx): Promise<boolean> {
     },
     { onConflict: 'user_id,phone' }
   )
+  if (suppressError) console.error('[opt-out] suppression list write failed', suppressError)
 
   await db.from('consent_events').insert({
     user_id: userId,

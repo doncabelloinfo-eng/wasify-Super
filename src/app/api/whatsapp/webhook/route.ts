@@ -1,19 +1,19 @@
 import { NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/server'
-import { configByPhoneNumberId, fetchMediaUrl } from '@/lib/whatsapp/graph'
+import { configByPhoneNumberId } from '@/lib/whatsapp/graph'
+import { saveInboundMedia } from '@/lib/whatsapp/media'
 import { decrypt } from '@/lib/crypto'
 import { hmacHex } from '@/lib/crypto'
 import { sanitizePhone } from '@/lib/phone'
 import { bumpConversation, findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
-import { runFlowForInbound } from '@/lib/engines/flows'
-import { runAutomationsForInbound } from '@/lib/engines/automations'
-import { runChatbotForInbound } from '@/lib/engines/chatbot'
-import { handleCodReply } from '@/lib/engines/cod'
-import { handleRecoveryOptOut } from '@/lib/engines/recovery'
+import { dispatchInbound } from '@/lib/engines/dispatch'
+import type { InboundCtx, InboundMedia } from '@/lib/engines/types'
 import crypto from 'crypto'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+// A 50 MB file has to travel from Meta to storage before we answer.
+export const maxDuration = 60
 
 /* ------------------------------------------------------------------ */
 /* GET — Meta's subscription handshake                                 */
@@ -271,6 +271,9 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
     let mediaUrl: string | null = null
     let mediaMime: string | null = null
     let mediaFilename: string | null = null
+    let mediaSize: number | null = null
+    let mediaError: string | null = null
+    let inboundMedia: InboundMedia | null = null
     let interactiveReplyId: string | null = null
 
     if (m.type === 'text') {
@@ -281,7 +284,17 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
       content = media.caption ?? ''
       mediaMime = media.mime_type ?? null
       mediaFilename = media.filename ?? null
-      if (media.id) mediaUrl = await fetchMediaUrl(media.id, config.token)
+      if (media.id) {
+        const saved = await saveInboundMedia(db, { userId, mediaId: media.id, token: config.token })
+        if (saved.ok) {
+          mediaUrl = saved.ref
+          mediaSize = saved.size
+        } else {
+          mediaError = saved.reason
+          console.error('[wa-webhook] media not saved', media.id, saved.reason)
+        }
+      }
+      inboundMedia = { type: m.type, ref: mediaUrl, mime: mediaMime, filename: mediaFilename }
     } else if (m.type === 'location') {
       contentType = 'location'
       const l = m.location ?? {}
@@ -321,23 +334,29 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
       replyTo = quoted?.id ?? null
     }
 
-    const { error: insertError } = await db.from('messages').insert({
-      user_id: userId,
-      conversation_id: conversationId,
-      contact_id: contact.id,
-      sender_type: 'customer',
-      sender_name: profileName,
-      content_type: contentType,
-      content,
-      media_url: mediaUrl,
-      media_mime: mediaMime,
-      media_filename: mediaFilename,
-      message_id: m.id,
-      reply_to_message_id: replyTo,
-      interactive_reply_id: interactiveReplyId,
-      status: 'delivered',
-      created_at: createdAt,
-    })
+    const { data: inserted, error: insertError } = await db
+      .from('messages')
+      .insert({
+        user_id: userId,
+        conversation_id: conversationId,
+        contact_id: contact.id,
+        sender_type: 'customer',
+        sender_name: profileName,
+        content_type: contentType,
+        content,
+        media_url: mediaUrl,
+        media_mime: mediaMime,
+        media_filename: mediaFilename,
+        media_size: mediaSize,
+        error_message: mediaError,
+        message_id: m.id,
+        reply_to_message_id: replyTo,
+        interactive_reply_id: interactiveReplyId,
+        status: 'delivered',
+        created_at: createdAt,
+      })
+      .select('id')
+      .maybeSingle()
 
     // Duplicate wamid = Meta retry. The unique index makes this a clean no-op.
     if (insertError && insertError.code === '23505') continue
@@ -352,8 +371,7 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
     await markBroadcastReplied(db, userId, contact.id)
 
     /* ------------------------- dispatch chain ------------------------ */
-    // Each handler is independent: one throwing must not stop the others.
-    const ctx = {
+    const ctx: InboundCtx = {
       db,
       userId,
       contactId: contact.id,
@@ -361,40 +379,11 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
       phone: contact.phone,
       text: content,
       interactiveReplyId,
+      messageId: inserted?.id ?? null,
+      media: inboundMedia,
     }
 
-    let consumedByFlow = false
-    try {
-      consumedByFlow = await runFlowForInbound(ctx)
-    } catch (e) {
-      console.error('[wa-webhook] flow runner failed', e)
-    }
-
-    if (!consumedByFlow) {
-      try {
-        await runAutomationsForInbound(ctx)
-      } catch (e) {
-        console.error('[wa-webhook] automations failed', e)
-      }
-
-      try {
-        await runChatbotForInbound(ctx)
-      } catch (e) {
-        console.error('[wa-webhook] chatbot failed', e)
-      }
-    }
-
-    try {
-      await handleCodReply(ctx)
-    } catch (e) {
-      console.error('[wa-webhook] COD reply handler failed', e)
-    }
-
-    try {
-      await handleRecoveryOptOut(ctx)
-    } catch (e) {
-      console.error('[wa-webhook] recovery opt-out handler failed', e)
-    }
+    await dispatchInbound(ctx)
 
     await logActivity(db, userId, {
       kind: 'message',

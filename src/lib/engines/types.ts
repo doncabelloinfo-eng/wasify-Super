@@ -9,6 +9,23 @@ export type InboundCtx = {
   phone: string
   text: string
   interactiveReplyId: string | null
+  /** Our own row id for the message that triggered this. */
+  messageId?: string | null
+  /** The file that came with the message. A photo often arrives with NO text. */
+  media?: InboundMedia | null
+  /**
+   * Who has answered this message. Set by the inbound dispatcher and absent on
+   * cron-driven runs, which are follow-ups rather than answers.
+   */
+  reply?: { by: string | null }
+}
+
+export type InboundMedia = {
+  type: 'image' | 'video' | 'audio' | 'document' | 'sticker'
+  /** Bucket reference, or null when the file could not be saved. */
+  ref: string | null
+  mime: string | null
+  filename: string | null
 }
 
 /** Strip accents and lowercase — "Sí" and "si" must match. */

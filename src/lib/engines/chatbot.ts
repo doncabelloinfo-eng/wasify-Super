@@ -12,9 +12,22 @@ import { matchesKeyword, normalize, recordOutbound, type InboundCtx } from './ty
  * migration. Everything below works with zero API keys and zero per-message cost.
  */
 
-export async function runChatbotForInbound(ctx: InboundCtx): Promise<boolean> {
+/** Answers one inbound message, text or file. Returns true when it replied. */
+export type InboundAgent = (ctx: InboundCtx) => Promise<boolean>
+
+/** Placeholder until the Claude agent lands: it never replies. */
+const agentNotBuiltYet: InboundAgent = async () => false
+
+export async function runChatbotForInbound(
+  ctx: InboundCtx,
+  agent: InboundAgent = agentNotBuiltYet
+): Promise<boolean> {
   const { db, userId } = ctx
-  if (!ctx.text?.trim()) return false
+
+  // A photo with no caption is a real message — it is how a business proves
+  // it exists. Only a message with neither text nor a file is ignored.
+  const hasText = !!ctx.text?.trim()
+  if (!hasText && !ctx.media) return false
 
   const { data: config } = await db
     .from('chatbot_config')
@@ -39,7 +52,7 @@ export async function runChatbotForInbound(ctx: InboundCtx): Promise<boolean> {
   if (config.business_hours_only && !(await isWithinBusinessHours(db, userId))) return false
 
   /* ------------------------------ rules ------------------------------ */
-  if (config.rules_enabled) {
+  if (hasText && config.rules_enabled) {
     const { data: rules } = await db
       .from('chatbot_rules')
       .select('id, keywords, match_type, reply_text, hit_count')
@@ -63,7 +76,7 @@ export async function runChatbotForInbound(ctx: InboundCtx): Promise<boolean> {
   }
 
   /* ------------------------------- FAQ ------------------------------- */
-  if (config.faq_enabled) {
+  if (hasText && config.faq_enabled) {
     const { data: faqs } = await db
       .from('chatbot_faqs')
       .select('id, question, answer, keywords, used_count')
@@ -84,8 +97,8 @@ export async function runChatbotForInbound(ctx: InboundCtx): Promise<boolean> {
     }
   }
 
-  // AI fallback would go here once ai_enabled is switched on.
-  return false
+  /* ----------------------------- AI agent ---------------------------- */
+  return config.ai_enabled ? agent(ctx) : false
 }
 
 function ruleMatches(rule: any, text: string): boolean {

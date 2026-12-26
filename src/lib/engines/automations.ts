@@ -12,7 +12,8 @@ import { matchesKeyword, normalize, recordOutbound, type InboundCtx } from './ty
  * message, so a customer never receives two answers.
  */
 
-export async function runAutomationsForInbound(ctx: InboundCtx) {
+/** Returns true when one of them replied to the customer. */
+export async function runAutomationsForInbound(ctx: InboundCtx): Promise<boolean> {
   const { db, userId } = ctx
 
   const { data: automations } = await db
@@ -22,7 +23,7 @@ export async function runAutomationsForInbound(ctx: InboundCtx) {
     .eq('is_active', true)
     .in('trigger_type', ['first_inbound_message', 'new_message_received', 'keyword_match'])
 
-  if (!automations?.length) return
+  if (!automations?.length) return false
 
   const isFirst = await isFirstInboundMessage(ctx)
 
@@ -30,6 +31,26 @@ export async function runAutomationsForInbound(ctx: InboundCtx) {
     if (!inboundTriggerMatches(automation, ctx, isFirst)) continue
     await runAutomation(ctx, automation.id)
   }
+
+  return !!ctx.reply?.by
+}
+
+/**
+ * Two automations can match the same message. Both may tag, assign or create
+ * a deal, but only the first to send gets to answer — its own later messages
+ * included. Without a `reply` slot (cron follow-ups) nothing is held back.
+ */
+async function replyAlreadyTaken(ctx: InboundCtx, automationId: string): Promise<boolean> {
+  if (!ctx.reply?.by || ctx.reply.by === automationId) return false
+
+  await ctx.db.from('automation_logs').insert({
+    user_id: ctx.userId,
+    automation_id: automationId,
+    contact_id: ctx.contactId,
+    status: 'skipped',
+    detail: 'Another automation already answered this message',
+  })
+  return true
 }
 
 /** Fired by the Shopify order webhook and the contact-created path. */
@@ -140,6 +161,7 @@ async function runStep(ctx: InboundCtx, automationId: string, step: any): Promis
     case 'send_message': {
       const body = renderTokens(config.body ?? '', ctx)
       if (!body) return false
+      if (await replyAlreadyTaken(ctx, automationId)) return false
 
       const { data: conv } = await db
         .from('conversations')
@@ -159,12 +181,14 @@ async function runStep(ctx: InboundCtx, automationId: string, step: any): Promis
       }
 
       const res = await sendWhatsApp(userId, ctx.phone, { kind: 'text', body })
+      if (res.ok && ctx.reply) ctx.reply.by = automationId
       await recordOutbound(ctx, { content: body, wamid: res.ok ? res.wamid : undefined })
       return false
     }
 
     case 'send_template': {
       if (!config.template_name) return false
+      if (await replyAlreadyTaken(ctx, automationId)) return false
       const res = await sendTemplate(
         userId,
         ctx.phone,
@@ -172,6 +196,7 @@ async function runStep(ctx: InboundCtx, automationId: string, step: any): Promis
         undefined,
         config.template_language
       )
+      if (res.ok && ctx.reply) ctx.reply.by = automationId
       await recordOutbound(ctx, {
         content: config.preview ?? `Template: ${config.template_name}`,
         contentType: 'template',

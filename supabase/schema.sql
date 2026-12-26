@@ -1629,6 +1629,27 @@ create index if not exists shopify_push_queue_idx on public.shopify_push_queue(s
 
 alter table public.shopify_push_queue enable row level security;
 
+-- ============================================================================
+-- 17b  WHATSAPP MEDIA (private storage)
+-- ============================================================================
+-- Photos, voice notes and documents customers send. PRIVATE: messages.media_url
+-- holds a reference (storage://wa-media/<user_id>/<file>) and the app hands out
+-- short-lived signed links. The webhook writes with the service role; a
+-- signed-in merchant can only read and delete files in their own folder.
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('wa-media', 'wa-media', false, 52428800)
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit;
+
+drop policy if exists wa_media_read on storage.objects;
+create policy wa_media_read on storage.objects
+  for select to authenticated
+  using (bucket_id = 'wa-media' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists wa_media_delete on storage.objects;
+create policy wa_media_delete on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'wa-media' and (storage.foldername(name))[1] = auth.uid()::text);
+
 -- audit_log is service-role only: RLS on, and no policy at all means
 -- authenticated clients can never read or write it.
 alter table public.audit_log enable row level security;
