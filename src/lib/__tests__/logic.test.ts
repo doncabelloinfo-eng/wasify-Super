@@ -284,7 +284,7 @@ describe('order confirmation flow', () => {
     // Meta wants no plus sign.
     expect(toMetaPhone('+34 600 123 456')).toBe('34600123456')
     expect(toMetaPhone('600 123 456', 'ES')).toBe('34600123456') // national + region
-    expect(toMetaPhone('07700 900123', 'GB')).toBe('447700900123') // trunk 0 dropped
+    expect(toMetaPhone('07400 123456', 'GB')).toBe('447400123456') // trunk 0 dropped
     expect(toMetaPhone('600123456')).toBe('34600123456') // no region → ES fallback
   })
 

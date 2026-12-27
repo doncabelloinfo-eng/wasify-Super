@@ -69,7 +69,7 @@ export function DeskBlock() {
 
       <div data-r="grid" className="grid gap-3.5" style={{ gridTemplateColumns: '1.35fr 1fr' }}>
         <Card>
-          <CardTitle title="Needs you" sub="Drafts to approve, chats handed over, businesses to verify" />
+          <CardTitle title="Needs you" sub="Messages to send, chats handed over, businesses to verify" />
           {!desk ? <Skeleton h={90} /> : desk.waiting.length === 0 ? (
             <div className="py-3 text-[13px]" style={{ color: 'var(--w-muted)' }}>Nothing is waiting for you.</div>
           ) : (
