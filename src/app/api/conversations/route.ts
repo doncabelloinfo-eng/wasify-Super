@@ -8,7 +8,7 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 const FIELDS =
-  'id, contact_id, status, assigned_to, labels, last_message_text, last_message_at, last_inbound_at, unread_count, email_last_text, email_last_at, email_last_inbound_at, email_unread, contacts:contact_id (id, name, phone, email, rfm_segment, locale, opt_in_status)'
+  'id, contact_id, status, assigned_to, labels, last_message_text, last_message_at, last_inbound_at, unread_count, email_last_text, email_last_at, email_last_inbound_at, email_unread, contacts:contact_id (id, name, phone, email, rfm_segment, locale, opt_in_status, is_blocked)'
 
 /** Conversation list for the inbox left pane. WhatsApp and email each have their own. */
 export async function GET(request: Request) {

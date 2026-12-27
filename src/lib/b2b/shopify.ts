@@ -1,73 +1,14 @@
 import { adminGraphql, getShopifyConfig } from '@/lib/shopify/admin'
-import { upsertShopifyCustomer } from '@/lib/shopify/customers'
 import { logActivity, notify } from '@/lib/contacts'
 import { cleanEmail } from '@/lib/email/text'
+import { provinceCode } from '@/lib/spain'
+import { getB2bConfig } from './config'
 import { SEGMENT_LABEL, type Segment } from './facts'
-import type { JobOutcome } from './jobs'
 
 /** Shopify is the permanent record: Meta keeps a lead for 90 days only. */
 
 type UserErrors = Array<{ field?: string[]; message: string }>
 const messages = (errors: UserErrors | undefined) => (errors ?? []).map((e) => e.message).join('; ')
-
-/** A verified lead becomes a customer, tagged and with its B2B details. */
-export async function syncLeadCustomer(db: any, lead: any): Promise<JobOutcome> {
-  // Only real businesses reach the store. Junk leads never do.
-  if (!lead.verified_at) return { result: 'cancel', reason: 'the lead is not verified' }
-  const config = await getShopifyConfig(lead.user_id)
-  if (!config) return { result: 'retry', error: 'Shopify is not connected' }
-
-  const { data: contact } = await db
-    .from('contacts').select('name, email, phone, chat_summary').eq('id', lead.contact_id).maybeSingle()
-  if (!contact?.phone && !contact?.email) return { result: 'fail', error: 'the lead has no phone number and no email' }
-
-  // Never touches marketing consent — see upsertShopifyCustomer.
-  const res = await upsertShopifyCustomer(config.store_domain, {
-    email: contact.email,
-    phone: contact.phone,
-    name: contact.name,
-    tags: ['b2b', ...(lead.segment ? [lead.segment] : [])],
-  })
-  if (!res.ok || !res.id) return { result: 'retry', error: res.error ?? 'Shopify returned no customer' }
-
-  const fields: Array<[string, string | null]> = [
-    ['business_name', lead.business_name],
-    ['postal_code', lead.postal_code],
-    ['segment', lead.segment],
-    ['meta_lead_id', lead.meta_lead_id],
-  ]
-  const metafields = fields
-    .filter(([, value]) => value?.trim())
-    .map(([key, value]) => ({
-      ownerId: res.id,
-      namespace: 'b2b',
-      key,
-      type: 'single_line_text_field',
-      value: value!.replace(/\s+/g, ' ').trim(),
-    }))
-  if (metafields.length) {
-    const set = await adminGraphql<any>(
-      config.store_domain, config.token,
-      `mutation Details($metafields: [MetafieldsSetInput!]!) {
-        metafieldsSet(metafields: $metafields) { userErrors { field message } }
-      }`,
-      { metafields }
-    )
-    const problem = set.ok ? messages(set.data?.metafieldsSet?.userErrors) : set.error
-    if (problem) return { result: 'retry', error: `customer saved, details not: ${problem}` }
-  }
-
-  if (contact.chat_summary?.trim()) {
-    const note = await saveSummaryToShopify(lead.user_id, res.id, contact.chat_summary)
-    if (!note.ok) return { result: 'retry', error: `customer saved, summary not: ${note.error}` }
-  }
-
-  await db
-    .from('b2b_leads')
-    .update({ shopify_customer_id: res.id, shopify_synced_at: new Date().toISOString() })
-    .eq('id', lead.id)
-  return { result: 'done' }
-}
 
 const NOTE_MARK = '[Wasify B2B]'
 
@@ -94,16 +35,18 @@ export async function saveSummaryToShopify(userId: string, customerId: string | 
 }
 
 /* ------------------------------------------------------------------ */
-/* Wholesale account request                                           */
+/* A lead in the store: customer, address, company                     */
 /* ------------------------------------------------------------------ */
 
 /** Marks a company as ours, and makes a second one impossible: Shopify keeps it unique. */
 export const companyExternalId = (leadId: string) => `lead-${leadId}`
 
-export type CompanyRequest =
-  | { ok: true; companyId: string; existing: boolean; warning?: string }
+export type SyncResult =
+  | { ok: true; companyId: string | null; existing: boolean; warning?: string }
   /** `final`: a person has to change something first. */
   | { ok: false; error: string; final: boolean }
+
+const NOTE_START = 'Request created by the B2B app.'
 
 /** What the lead told us, for whoever approves the company in Shopify. */
 export function companyNote(lead: any): string {
@@ -115,167 +58,331 @@ export function companyNote(lead: any): string {
     ['Provinces', lead.provinces],
     ['Points of sale', lead.sales_points],
     ['NIF', lead.tax_id],
-    ['Address', lead.address],
+    ['Address', [lead.address, lead.city].filter(Boolean).join(', ')],
   ]
-  return ['Request created by the B2B app. No permission to order yet.',
+  return [`${NOTE_START} ${lead.account_active_at ? 'The account is open.' : 'No permission to order yet.'}`,
     ...lines.filter(([, v]) => v && String(v).trim()).map(([k, v]) => `${k}: ${String(v).replace(/\s+/g, ' ').trim()}`),
   ].join('\n').slice(0, 4000)
 }
 
-const COMPANY_FIELDS = `id name
+const names = (full: string | null | undefined) => {
+  const [firstName, ...rest] = (full ?? '').trim().split(/\s+/).filter(Boolean)
+  return { ...(firstName ? { firstName } : {}), ...(rest.length ? { lastName: rest.join(' ') } : {}) }
+}
+
+/** What we know of the address. The postal code alone already gives the province. */
+export function addressOf(lead: any): { address1?: string; city?: string; zip?: string; countryCode: 'ES' } | null {
+  if (!lead.address && !lead.postal_code) return null
+  return {
+    ...(lead.address ? { address1: lead.address } : {}), ...(lead.city ? { city: lead.city } : {}), ...(lead.postal_code ? { zip: lead.postal_code } : {}),
+    countryCode: 'ES',
+  }
+}
+
+const COMPANY_FIELDS = `id name note externalId
   contacts(first: 5) { nodes { id customer { id } } }
   mainContact { id }
-  locations(first: 5) { nodes { id roleAssignments(first: 5) { nodes { id } } } }`
+  defaultRole { id }
+  locations(first: 5) { nodes { id name shippingAddress { address1 city zip } taxSettings { taxRegistrationId } roleAssignments(first: 5) { nodes { id } } } }`
+const CUSTOMER_FIELDS = `id defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber } firstName lastName tags numberOfOrders defaultAddress { id } companyContactProfiles { id company { ${COMPANY_FIELDS} } }`
+
+const plain = (customer: any) =>
+  customer && { ...customer, email: customer.defaultEmailAddress?.emailAddress ?? null, phone: customer.defaultPhoneNumber?.phoneNumber ?? null }
 
 /** Has a person given this company permission to order? */
 const canOrder = (company: any) => (company?.locations?.nodes ?? []).some((l: any) => l.roleAssignments?.nodes?.length > 0)
 
-/**
- * A company in Shopify from what the lead told us, WITHOUT permission to
- * order: it waits in Shopify until a person approves it.
- *
- * companyCreate gives a contact the "Ordering only" role when it is sent
- * along with the company, so the contact is attached in a second call and the
- * roles are read back afterwards. If Shopify granted one anyway it is
- * reported loudly: approving a company is a person's decision.
- *
- * Safe to repeat from any point: each step first looks at what is there.
- */
-export async function requestLeadCompany(db: any, lead: any): Promise<CompanyRequest> {
-  const stop = (error: string): CompanyRequest => ({ ok: false, error, final: true })
-  const retry = (error: string): CompanyRequest => ({ ok: false, error, final: false })
-  if (lead.is_test) return stop('test lead')
+type Call = (query: string, variables: Record<string, unknown>, field?: string) => Promise<{ data: any; error: string; codes: string[] }>
 
+/** `data` null: Shopify was not reached or refused the call. An error with data: it did not like what we sent. */
+const caller = (config: { store_domain: string; token: string }): Call => async (query, variables, field) => {
+  const res = await adminGraphql<any>(config.store_domain, config.token, query, variables)
+  if (!res.ok) return { data: null, error: res.error, codes: [] }
+  const data = field ? res.data?.[field] : res.data
+  return { data, error: field ? messages(data?.userErrors) : '', codes: (data?.userErrors ?? []).map((e: any) => e.code).filter(Boolean) }
+}
+
+/** Stops the run. `final`: trying again changes nothing. */
+class Stop extends Error {
+  constructor(message: string, readonly final: boolean) { super(message) }
+}
+const must = <T extends { data: any; error: string }>(res: T, what: string, final = !!res.data): T => {
+  if (res.error || !res.data) throw new Stop(`${what}: ${res.error || 'no answer'}`, final)
+  return res
+}
+
+/** Found by email, else by phone, else made new. Marketing consent is never touched. */
+async function saveCustomer(call: Call, lead: any, contact: any, email: string | null, warn: (text: string) => void): Promise<any> {
+  const phone = contact.phone ? `+${contact.phone}` : null
+  const search = async (q: string, same: (c: any) => boolean) =>
+    (must(await call(`query Person($q: String!) { customers(first: 5, query: $q) { nodes { ${CUSTOMER_FIELDS} } } }`, { q }), 'customer not looked up').data.customers?.nodes ?? []).map(plain).find(same) ?? null
+
+  let customer = lead.shopify_customer_id
+    ? plain(must(await call(`query Person($id: ID!) { customer(id: $id) { ${CUSTOMER_FIELDS} } }`, { id: lead.shopify_customer_id }), 'customer not looked up').data.customer)
+    : null
+  if (!customer && email) customer = await search(`email:"${email.replace(/["\\]/g, '')}"`, (c) => c.email?.toLowerCase() === email)
+  if (!customer && !email) customer = await search(`phone:"${phone}"`, (c) => c.phone === phone)
+
+  const save = (field: 'customerCreate' | 'customerUpdate', input: Record<string, unknown>) =>
+    call(`mutation Person($input: CustomerInput!) { ${field}(input: $input) { customer { ${CUSTOMER_FIELDS} } userErrors { field message } } }`, { input }, field)
+
+  if (!customer) {
+    const input = { ...names(contact.name), ...(email ? { email } : {}) }
+    let made = await save('customerCreate', { ...input, ...(phone ? { phone } : {}) })
+    // The number may belong to another customer; the person matters more.
+    if (!made.data?.customer && made.data && phone && email) made = await save('customerCreate', input)
+    if (!made.data?.customer) throw new Stop(`customer not created: ${made.error || 'no answer'}`, !!made.data)
+    customer = plain(made.data.customer)
+  } else {
+    // Fills gaps. An email is replaced only where nobody has bought or signed in with it yet.
+    const change = {
+      ...(!customer.firstName && !customer.lastName ? names(contact.name) : {}),
+      ...(email && customer.email?.toLowerCase() !== email && (!customer.email || !Number(customer.numberOfOrders)) ? { email } : {}),
+      ...(phone && !customer.phone ? { phone } : {}),
+    }
+    for (const [key, value] of Object.entries(change)) {
+      const saved = await save('customerUpdate', { id: customer.id, [key]: value })
+      if (!saved.data) throw new Stop(`customer not updated: ${saved.error}`, false)
+      if (saved.data.customer) customer = plain(saved.data.customer)
+      else if (key === 'email') warn(`the new email was not accepted: ${saved.error}`)
+    }
+  }
+
+  const tags = ['b2b', ...(lead.segment ? [lead.segment] : [])]
+  const has = (tag: string) => (customer.tags ?? []).some((t: string) => t.toLowerCase() === tag.toLowerCase())
+  const add = tags.filter((t) => !has(t))
+  const old = Object.keys(SEGMENT_LABEL).filter((s) => lead.segment && s !== lead.segment && has(s))
+  if (add.length) must(await call(`mutation Tags($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { userErrors { field message } } }`, { id: customer.id, tags: add }, 'tagsAdd'), 'tags not saved')
+  if (old.length) must(await call(`mutation Tags($id: ID!, $tags: [String!]!) { tagsRemove(id: $id, tags: $tags) { userErrors { field message } } }`, { id: customer.id, tags: old }, 'tagsRemove'), 'tags not saved')
+
+  const metafields = Object.entries({ business_name: lead.business_name, postal_code: lead.postal_code, segment: lead.segment, meta_lead_id: lead.meta_lead_id })
+    .filter(([, value]) => value?.trim())
+    .map(([key, value]) => ({ ownerId: customer.id, namespace: 'b2b', key, type: 'single_line_text_field', value: value.replace(/\s+/g, ' ').trim() }))
+  if (metafields.length) {
+    must(await call(`mutation Details($metafields: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $metafields) { userErrors { field message } } }`, { metafields }, 'metafieldsSet'), 'details not saved')
+  }
+  return customer
+}
+
+/** The address in the customer's address book: one entry of ours, kept up to date. Theirs are left alone. */
+async function saveAddress(call: Call, lead: any, contact: any, customer: any, warn: (text: string) => void): Promise<string | null> {
+  const known = addressOf(lead)
+  if (!known) return null
+  const province = provinceCode(lead.postal_code)
+  const address = {
+    ...known, ...names(contact.name), ...(province ? { provinceCode: province } : {}),
+    ...(lead.business_name ? { company: lead.business_name } : {}), ...(contact.phone ? { phone: `+${contact.phone}` } : {}),
+  }
+  if (lead.shopify_address_id) {
+    const saved = await call(
+      `mutation Address($customerId: ID!, $addressId: ID!, $address: MailingAddressInput!) { customerAddressUpdate(customerId: $customerId, addressId: $addressId, address: $address) { address { id } userErrors { field message } } }`,
+      { customerId: customer.id, addressId: lead.shopify_address_id, address }, 'customerAddressUpdate'
+    )
+    if (saved.data?.address) return null
+  }
+  const made = await call(
+    `mutation Address($customerId: ID!, $address: MailingAddressInput!, $first: Boolean) { customerAddressCreate(customerId: $customerId, address: $address, setAsDefault: $first) { address { id } userErrors { field message } } }`,
+    { customerId: customer.id, address, first: !customer.defaultAddress || customer.defaultAddress.id === lead.shopify_address_id }, 'customerAddressCreate'
+  )
+  if (!made.data) throw new Stop(`address not saved: ${made.error}`, false)
+  // Part of an address may not be enough for Shopify. The rest is still to come.
+  if (!made.data.address && lead.address) warn(`the address was not accepted: ${made.error}`)
+  return made.data.address?.id ?? null
+}
+
+/**
+ * Bring the store up to date with a lead: the customer with name, email,
+ * phone, address and tags, and the company with address and NIF.
+ *
+ * The company comes WITHOUT permission to order: it waits until a person
+ * presses "Approve account", unless Setup says accounts open by themselves.
+ *
+ * Safe to repeat from any point, and meant to be: it runs again whenever a
+ * detail is new or corrected, and each step first looks at what is there.
+ */
+export async function syncLead(db: any, lead: any): Promise<SyncResult> {
+  if (lead.is_test) return { ok: false, error: 'test lead', final: true }
   const { data: contact } = lead.contact_id
-    ? await db.from('contacts').select('name, email, phone').eq('id', lead.contact_id).maybeSingle()
+    ? await db.from('contacts').select('name, email, phone, chat_summary').eq('id', lead.contact_id).maybeSingle()
     : { data: null }
   const email = cleanEmail(contact?.email)
-  if (!email) return stop('Shopify needs an email address for the company. Add it to the contact first')
+  if (!contact || (!email && !contact.phone)) return { ok: false, error: 'the lead has no phone number and no email', final: true }
   const config = await getShopifyConfig(lead.user_id)
-  if (!config) return retry('Shopify is not connected')
+  if (!config) return { ok: false, error: 'Shopify is not connected', final: false }
 
-  const call = async (query: string, variables: Record<string, unknown>, field?: string) => {
-    const res = await adminGraphql<any>(config.store_domain, config.token, query, variables)
-    if (!res.ok) return { data: null, error: res.error }
-    return { data: field ? res.data?.[field] : res.data, error: field ? messages(res.data?.[field]?.userErrors) : '' }
-  }
+  const call = caller(config)
+  const warnings: string[] = []
+  const warn = (text: string) => { warnings.push(text) }
   const save = async (patch: Record<string, unknown>) => {
     const { error } = await db.from('b2b_leads').update(patch).eq('id', lead.id)
     if (error) throw new Error(`lead: ${error.message}`)
     Object.assign(lead, patch)
   }
+  const who = lead.business_name || contact.name || email || `+${contact.phone}`
 
-  /* ------------------- are they a customer already? ------------------- */
-  const found = await call(
-    `query Person($q: String!) { customers(first: 5, query: $q) { nodes { id email companyContactProfiles { id company { ${COMPANY_FIELDS} } } } } }`,
-    { q: `email:"${email.replace(/["\\]/g, '')}"` }
+  try {
+    /* ------------------------------ the person ----------------------------- */
+    const customer = await saveCustomer(call, lead, contact, email, warn)
+    if (customer.id !== lead.shopify_customer_id) await save({ shopify_customer_id: customer.id, shopify_address_id: null })
+    const addressId = await saveAddress(call, lead, contact, customer, warn)
+    if (addressId) await save({ shopify_address_id: addressId })
+    if (contact.chat_summary?.trim()) {
+      const note = await saveSummaryToShopify(lead.user_id, customer.id, contact.chat_summary)
+      if (!note.ok) throw new Stop(`customer saved, summary not: ${note.error}`, false)
+    }
+    await save({ shopify_synced_at: new Date().toISOString() })
+
+    /* ----------------------------- the company ----------------------------- */
+    const theirs = customer.companyContactProfiles?.[0]?.company ?? null
+    const linked = !!theirs && theirs.id !== lead.shopify_company_id
+    if (linked) {
+      await save({ shopify_company_id: theirs.id })
+      if (theirs.externalId !== companyExternalId(lead.id)) {
+        await notify(db, lead.user_id, 'info', `${who} already has the company "${theirs.name}" in Shopify. The lead was linked to it and nothing new was created.`, `/leads?id=${lead.id}`)
+      }
+      if (canOrder(theirs)) await (await import('./stages')).accountApproved(db, lead.user_id, lead)
+    }
+    // Shopify takes nobody without an email as the contact of a company.
+    const created = !lead.shopify_company_id && !!email && await createCompany(db, call, lead, who, save)
+    if (lead.shopify_company_id) await saveCompany(call, lead, who, customer, warn)
+
+    if (created) {
+      await logActivity(db, lead.user_id, {
+        kind: 'system', title: 'Company account requested in Shopify', detail: `${who}, waiting for approval`, contactId: lead.contact_id ?? undefined,
+      })
+    }
+    // What distributors get is agreed by hand, so their account never opens by itself.
+    if (lead.shopify_company_id && !lead.account_active_at && ['SAL', 'TIE'].includes(lead.segment) && !lead.closed_at && (await getB2bConfig(db, lead.user_id)).account_auto_open) {
+      const opened = await openAccount(db, lead)
+      if (!opened.ok) warn(`the account did not open: ${opened.error}`)
+    }
+    const warning = warnings.join('; ')
+    if (warning) await notify(db, lead.user_id, 'warning', `${who} in Shopify: ${warning}`, `/leads?id=${lead.id}`)
+    return { ok: true, companyId: lead.shopify_company_id ?? null, existing: linked, ...(warning ? { warning } : {}) }
+  } catch (e) {
+    if (e instanceof Stop) return { ok: false, error: e.message, final: e.final }
+    throw e
+  }
+}
+
+const nifOf = (lead: any) => String(lead.tax_id ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase() || null
+
+async function createCompany(db: any, call: Call, lead: any, who: string, save: (patch: Record<string, unknown>) => Promise<void>): Promise<boolean> {
+  const nif = nifOf(lead)
+  if (nif) {
+    const { data: twin } = await db.from('b2b_leads').select('id, business_name').eq('user_id', lead.user_id).ilike('tax_id', nif)
+      .not('shopify_company_id', 'is', null).neq('id', lead.id).limit(1).maybeSingle()
+    if (twin) throw new Stop(`"${twin.business_name ?? 'Another lead'}" already has a company with this NIF`, true)
+  }
+  const name = who.trim().slice(0, 200)
+  // Address and NIF follow in a call of their own: a mistake in one must not cost the company.
+  const made = await call(
+    `mutation Create($input: CompanyCreateInput!) { companyCreate(input: $input) { company { id } userErrors { field message code } } }`,
+    { input: { company: { name, note: companyNote(lead), externalId: companyExternalId(lead.id) }, companyLocation: { name, buyerExperienceConfiguration: { editableShippingAddress: true } } } },
+    'companyCreate'
   )
-  if (found.error) return retry(found.error)
-  const customer = (found.data?.customers?.nodes ?? []).find((c: any) => c.email?.toLowerCase() === email) ?? null
-  const theirs = customer?.companyContactProfiles?.[0]?.company ?? null
-  if (theirs && theirs.id !== lead.shopify_company_id) {
-    await save({ shopify_customer_id: customer.id, shopify_company_id: theirs.id })
-    await notify(db, lead.user_id, 'info', `${lead.business_name || contact.name || email} already has the company "${theirs.name}" in Shopify. The lead was linked to it and nothing new was created.`, `/leads?id=${lead.id}`)
-    if (canOrder(theirs)) await (await import('./stages')).accountApproved(db, lead.user_id, lead)
-    return { ok: true, companyId: theirs.id, existing: true }
+  let companyId = made.data?.company?.id ?? null
+  if (!companyId && (/taken/i.test(made.error) || made.codes.includes('TAKEN'))) {
+    // An earlier run got this far and then lost the answer.
+    const ours = await call(`query Ours($q: String!) { companies(first: 1, query: $q) { nodes { id } } }`, { q: `external_id:"${companyExternalId(lead.id)}"` })
+    companyId = ours.data?.companies?.nodes?.[0]?.id ?? null
   }
+  if (!companyId) throw new Stop(made.error || 'Shopify returned no company', !!made.data)
+  await save({ shopify_company_id: companyId })
+  return true
+}
 
-  /* ---------------------------- the company --------------------------- */
-  const nif = String(lead.tax_id ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase() || null
-  const name = (lead.business_name || contact.name || email).trim().slice(0, 200)
-  let created = false
-  if (!lead.shopify_company_id) {
-    if (nif) {
-      const { data: twin } = await db.from('b2b_leads').select('id, business_name').eq('user_id', lead.user_id).ilike('tax_id', nif)
-        .not('shopify_company_id', 'is', null).neq('id', lead.id).limit(1).maybeSingle()
-      if (twin) return stop(`"${twin.business_name ?? 'Another lead'}" already has a company with this NIF`)
-    }
-    const made = await call(
-      `mutation Create($input: CompanyCreateInput!) { companyCreate(input: $input) { company { id } userErrors { field message code } } }`,
-      {
-        input: {
-          company: { name, note: companyNote(lead), externalId: companyExternalId(lead.id) },
-          companyLocation: {
-            name,
-            buyerExperienceConfiguration: { editableShippingAddress: true },
-            ...(nif ? { taxRegistrationId: nif } : {}),
-            ...(lead.address
-              ? {
-                  billingSameAsShipping: true,
-                  shippingAddress: { recipient: name, address1: lead.address, zip: lead.postal_code ?? undefined, countryCode: 'ES' },
-                }
-              : {}),
-          },
-        },
-      },
-      'companyCreate'
-    )
-    let companyId = made.data?.company?.id ?? null
-    if (!companyId && (/taken/i.test(made.error) || made.data?.userErrors?.some((e: any) => e.code === 'TAKEN'))) {
-      // An earlier run got this far and then lost the answer.
-      const ours = await call(`query Ours($q: String!) { companies(first: 1, query: $q) { nodes { id } } }`, { q: `external_id:"${companyExternalId(lead.id)}"` })
-      companyId = ours.data?.companies?.nodes?.[0]?.id ?? null
-    }
-    if (!companyId) return made.data ? stop(made.error || 'Shopify returned no company') : retry(made.error)
-    await save({ shopify_company_id: companyId })
-    created = true
+const readCompany = async (call: Call, companyId: string) => {
+  const { data } = must(await call(`query Company($id: ID!) { company(id: $id) { ${COMPANY_FIELDS} } }`, { id: companyId }), 'company not read')
+  if (!data.company) throw new Stop('The company of this lead was deleted in Shopify', true)
+  return data.company
+}
+
+/** The person, the address and the NIF of the company. A company we did not make only gets what it lacks. */
+async function saveCompany(call: Call, lead: any, who: string, customer: any, warn: (text: string) => void) {
+  let company = await readCompany(call, lead.shopify_company_id)
+  const tell = (what: string, res: { data: any; error: string }) => {
+    if (!res.data) throw new Stop(`${what}: ${res.error}`, false)
+    if (res.error) warn(`${what}: ${res.error}`)
   }
-  const companyId = lead.shopify_company_id as string
-
-  /* ---------------------------- the person ---------------------------- */
-  const read = () => call(`query Company($id: ID!) { company(id: $id) { ${COMPANY_FIELDS} } }`, { id: companyId })
-  let now = await read()
-  if (now.error) return retry(now.error)
-  if (!now.data?.company) return stop('The company of this lead was deleted in Shopify')
-
-  let warning = ''
-  if (!now.data.company.contacts.nodes.length) {
-    const [firstName, ...rest] = (contact.name ?? '').trim().split(/\s+/).filter(Boolean)
-    const add = (phone: boolean) => call(
-      `mutation Contact($companyId: ID!, $input: CompanyContactInput!) { companyContactCreate(companyId: $companyId, input: $input) { companyContact { id } userErrors { field message } } }`,
-      {
-        companyId,
-        input: { email, ...(firstName ? { firstName } : {}), ...(rest.length ? { lastName: rest.join(' ') } : {}), ...(phone ? { phone: `+${contact.phone}` } : {}) },
-      },
-      'companyContactCreate'
-    )
-    let joined = customer
-      ? await call(
-          `mutation Contact($companyId: ID!, $customerId: ID!) { companyAssignCustomerAsContact(companyId: $companyId, customerId: $customerId) { companyContact { id } userErrors { field message } } }`,
-          { companyId, customerId: customer.id }, 'companyAssignCustomerAsContact'
-        )
-      : await add(!!contact.phone)
-    // The number may belong to another customer; the person matters more.
-    if (!customer && joined.error && contact.phone && joined.data) joined = await add(false)
-    if (joined.error || !joined.data?.companyContact?.id) {
-      if (!joined.data) return retry(`company created, contact not attached: ${joined.error}`)
-      warning = `the contact was not attached: ${joined.error || 'no answer'}`
-    }
-    now = await read()
-    if (now.error) return retry(now.error)
+  if (!company.contacts.nodes.length && customer.email) {
+    // Not companyCreate with a contact: that one hands out the permission to order on the way.
+    tell('the contact was not attached', await call(
+      `mutation Contact($companyId: ID!, $customerId: ID!) { companyAssignCustomerAsContact(companyId: $companyId, customerId: $customerId) { companyContact { id } userErrors { field message } } }`,
+      { companyId: company.id, customerId: customer.id }, 'companyAssignCustomerAsContact'
+    ))
+    company = await readCompany(call, company.id)
   }
-
-  const company = now.data.company
   const person = company.contacts.nodes[0]
   if (person && !company.mainContact) {
-    const main = await call(
+    tell('no main contact', await call(
       `mutation Main($companyContactId: ID!, $companyId: ID!) { companyAssignMainContact(companyContactId: $companyContactId, companyId: $companyId) { company { id } userErrors { field message } } }`,
-      { companyContactId: person.id, companyId }, 'companyAssignMainContact'
-    )
-    if (main.error) warning = [warning, `no main contact: ${main.error}`].filter(Boolean).join('; ')
+      { companyContactId: person.id, companyId: company.id }, 'companyAssignMainContact'
+    ))
   }
-  if (person?.customer?.id) await save({ shopify_customer_id: person.customer.id })
 
-  if (canOrder(company) && !lead.account_active_at && created) {
-    warning = [warning, 'Shopify gave this company permission to order. Remove it there if you have not approved it'].filter(Boolean).join('; ')
+  const ours = company.externalId === companyExternalId(lead.id)
+  const place = company.locations.nodes[0]
+  if (!place) return
+  const address = lead.address ? addressOf(lead) : null
+  const there = place.shippingAddress
+  const same = there && address && ['address1', 'city', 'zip'].every((k) => (there[k] ?? '') === ((address as any)[k] ?? ''))
+  if (address && !same && (ours || !there)) {
+    const province = provinceCode(lead.postal_code)
+    tell('the address was not accepted', await call(
+      `mutation Address($locationId: ID!, $address: CompanyAddressInput!) { companyLocationAssignAddress(locationId: $locationId, address: $address, addressTypes: [SHIPPING, BILLING]) { addresses { id } userErrors { field message } } }`,
+      { locationId: place.id, address: { ...address, recipient: who.slice(0, 200), ...(province ? { zoneCode: province } : {}) } }, 'companyLocationAssignAddress'
+    ))
   }
-  if (created) {
-    await logActivity(db, lead.user_id, {
-      kind: 'system', title: 'Company account requested in Shopify', detail: `${name}, waiting for approval`, contactId: lead.contact_id ?? undefined,
-    })
+  const nif = nifOf(lead)
+  const nifThere = place.taxSettings?.taxRegistrationId ?? null
+  if (nif && nif !== nifThere && (ours || !nifThere)) {
+    tell('the NIF was not accepted', await call(
+      `mutation Tax($id: ID!, $nif: String!) { companyLocationTaxSettingsUpdate(companyLocationId: $id, taxRegistrationId: $nif) { companyLocation { id } userErrors { field message } } }`,
+      { id: place.id, nif }, 'companyLocationTaxSettingsUpdate'
+    ))
   }
-  if (warning) await notify(db, lead.user_id, 'warning', `Company ${name}: ${warning}`, `/leads?id=${lead.id}`)
-  return { ok: true, companyId, existing: false, ...(warning ? { warning } : {}) }
+  if (ours) await saveNote(call, lead, company, who)
+}
+
+/** Name and note of a company we made. A note somebody has rewritten stays theirs. */
+async function saveNote(call: Call, lead: any, company: any, who: string) {
+  const name = who.trim().slice(0, 200)
+  const note = companyNote(lead)
+  const change = { ...(company.name !== name ? { name } : {}), ...((!company.note || company.note.startsWith(NOTE_START)) && company.note !== note ? { note } : {}) }
+  if (!Object.keys(change).length) return
+  must(await call(`mutation Company($id: ID!, $input: CompanyInput!) { companyUpdate(companyId: $id, input: $input) { company { id } userErrors { field message } } }`, { id: company.id, input: change }, 'companyUpdate'), 'company not updated')
+  const place = company.locations.nodes[0]
+  if (change.name && place?.name === company.name) {
+    must(await call(`mutation Place($id: ID!, $input: CompanyLocationUpdateInput!) { companyLocationUpdate(companyLocationId: $id, input: $input) { companyLocation { id } userErrors { field message } } }`, { id: place.id, input: { name } }, 'companyLocationUpdate'), 'company not updated')
+  }
+}
+
+/** The yes of a person: from now on this client orders at wholesale prices. */
+export async function openAccount(db: any, lead: any): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!lead.shopify_company_id) return { ok: false, error: 'There is no company in Shopify yet' }
+  const config = await getShopifyConfig(lead.user_id)
+  if (!config) return { ok: false, error: 'Shopify is not connected' }
+  const call = caller(config)
+  try {
+    const company = await readCompany(call, lead.shopify_company_id)
+    if (!canOrder(company)) {
+      const person = company.mainContact ?? company.contacts.nodes[0]
+      const place = company.locations.nodes[0]
+      if (!person) throw new Stop('The company has no contact yet. Add the email of the lead first', true)
+      if (!place || !company.defaultRole) throw new Stop('The company has no location in Shopify', true)
+      must(await call(
+        `mutation Open($person: ID!, $role: ID!, $place: ID!) { companyContactAssignRole(companyContactId: $person, companyContactRoleId: $role, companyLocationId: $place) { companyContactRoleAssignment { id } userErrors { field message } } }`,
+        { person: person.id, role: company.defaultRole.id, place: place.id }, 'companyContactAssignRole'
+      ), 'Shopify did not open the account')
+    }
+    await (await import('./stages')).accountApproved(db, lead.user_id, lead)
+    if (company.externalId === companyExternalId(lead.id)) await saveNote(call, lead, company, company.name)
+    return { ok: true }
+  } catch (e) {
+    if (e instanceof Stop) return { ok: false, error: e.message }
+    throw e
+  }
 }
 
 /**

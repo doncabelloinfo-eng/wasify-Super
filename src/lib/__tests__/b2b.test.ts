@@ -402,7 +402,7 @@ describe('B2B cleanup', () => {
 describe('safe by default', () => {
   it('starts with every switch off', () => {
     const schema = readFileSync(join(process.cwd(), 'supabase/schema.sql'), 'utf8')
-    for (const k of ['intake_enabled', 'first_message_enabled', 'followups_enabled', 'shopify_sync_enabled', 'capi_enabled', 'email_enabled', 'email_fallback_enabled', 'company_request_enabled']) {
+    for (const k of ['intake_enabled', 'first_message_enabled', 'followups_enabled', 'account_auto_open', 'capi_enabled', 'email_enabled', 'email_fallback_enabled', 'company_request_enabled']) {
       expect(schema).toMatch(new RegExp(`${k}\\s+boolean not null default false`))
     }
     expect(schema).toContain("add column if not exists ai_mode text not null default 'draft'")

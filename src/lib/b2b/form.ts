@@ -1,4 +1,5 @@
 import { sanitizePhone, isValidPhone } from '@/lib/phone'
+import { spanishTaxId } from '@/lib/spain'
 import type { Segment } from './facts'
 
 /** Meta Instant Form answers → our columns. Pure, so every rule is testable. */
@@ -30,6 +31,9 @@ export type ParsedLead = {
   link: string | null
   provinces: string | null
   salesPoints: string | null
+  address: string | null
+  city: string | null
+  taxId: string | null
   segment: Segment | null
   /** No business, or no premises. The form closes for them, so this is the second lock. */
   notALead: boolean
@@ -123,6 +127,9 @@ export function parseMetaLead(lead: MetaLead, boxes: ConsentBox[] = []): ParsedL
     link,
     provinces: pick(/provincia/),
     salesPoints: words(pick(/puntos de venta/)),
+    address: pick(/^street address$/, /^(direccion|domicilio)(?!.*(correo|email|web))/, /^calle/),
+    city: pick(/^city$/, /ciudad|localidad|poblacion|municipio/),
+    taxId: ((v) => spanishTaxId(v) ?? v)(pick(/\b(nif|cif|nie)\b/)),
     segment: segmentFromAnswer(businessType),
     notALead: isNotALead(businessType),
     // Meta's guide speaks of the answers to OPTIONAL boxes only. A required one

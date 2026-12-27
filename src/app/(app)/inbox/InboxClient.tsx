@@ -10,7 +10,8 @@ import { previewText } from '@/lib/preview'
 import { unsentTexts } from '@/lib/unsent'
 import { stageDef } from '@/lib/b2b/facts'
 import { Button, Pill, relTime, useToast } from '@/components/ui'
-import { IconChevronLeft, IconPlus, IconSearch } from '@/components/icons'
+import { IconBlock, IconChevronLeft, IconPlus, IconSearch } from '@/components/icons'
+import { useBlockNumber } from '@/components/useBlockNumber'
 import type { Agent, MessageTemplate } from '@/lib/types'
 import { ChatSummary } from './ChatSummary'
 import { Composer } from './Composer'
@@ -21,7 +22,7 @@ import { TemplatePickerModal } from './TemplatePicker'
 import type { Channel, Conv, Msg, QuickReply } from './types'
 
 const FILTERS = ['Needs you', 'Unread', 'All'] as const
-const MORE = ['Open', 'Pending', 'Closed'] as const
+const MORE = ['Open', 'Pending', 'Closed', 'Blocked'] as const
 /** Only means something when more than one person answers. */
 const TEAM = ['Unassigned', 'Mine'] as const
 type Filter = (typeof FILTERS)[number] | (typeof MORE)[number] | (typeof TEAM)[number]
@@ -53,6 +54,7 @@ export function InboxClient({
   voiceReady: boolean
 }) {
   const toast = useToast()
+  const block = useBlockNumber()
 
   // The address says what is open (/inbox?c=<chat>&ch=email&info=1), so alerts
   // can link to a chat and Back on a phone goes from the chat to the list.
@@ -258,6 +260,9 @@ export function InboxClient({
     const digits = search.replace(/\D/g, '')
 
     const matching = convs.filter((c) => {
+      // Out of the way until somebody looks for them. Their emails are another matter.
+      const blocked = channel === 'whatsapp' && !!c.contacts?.is_blocked
+      if (filter === 'Blocked' ? !blocked : blocked && !needle) return false
       if (filter === 'Needs you' && !c.needs) return false
       if (filter === 'Unread' && !(channel === 'email' ? c.email_unread : c.unread_count)) return false
       if (filter === 'Unassigned' && c.assigned_to) return false
@@ -338,6 +343,10 @@ export function InboxClient({
     if (!res?.ok) toast('Could not change it. Try again.', 'red')
     else toast(status === 'closed' ? 'Conversation closed' : `Marked ${status}`)
     loadConversations()
+  }
+
+  async function setBlocked(c: Conv, on: boolean) {
+    if (await block(c.contacts!.phone, on, c.contacts!.name)) loadConversations()
   }
 
   async function assign(agentId: string | null) {
@@ -694,6 +703,17 @@ export function InboxClient({
                   <option value="closed">Closed</option>
                 </select>
 
+                {!byEmail && active.contacts?.phone && !active.contacts.is_blocked && (
+                  <button
+                    onClick={() => setBlocked(active, true)}
+                    aria-label="Block this number" title="Block this number"
+                    className="w-icon-btn flex shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent p-1"
+                    style={{ color: 'var(--w-muted)' }}
+                  >
+                    <IconBlock size={18} />
+                  </button>
+                )}
+
                 {narrow && !compact && (
                   <button
                     onClick={() => go(active.id, channel, { step: true, info: true })}
@@ -727,14 +747,19 @@ export function InboxClient({
                       message={m}
                       showDivider={needsDivider(messages[i - 1], m)}
                       voiceReady={voiceReady}
-                      onVoice={(voice) => setMessages((prev) => prev.map((p) => (p.id === m.id ? { ...p, voice } : p)))}
+                      onVoice={(patch) => setMessages((prev) => prev.map((p) => (p.id === m.id ? { ...p, ...patch } : p)))}
                     />
                   ))}
                 </div>
 
               </div>
 
-              <Composer
+              {!byEmail && active.contacts?.is_blocked ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-[13px]" style={{ background: 'var(--w-card)', borderTop: '1px solid var(--w-border)' }}>
+                  <span className="min-w-0 flex-1"><b>This number is blocked.</b> Nothing they write comes in, and nothing goes out to them.</span>
+                  <Button onClick={() => setBlocked(active, false)}>Unblock</Button>
+                </div>
+              ) : <Composer
                 key={`${active.id} ${channel}`}
                 conv={active}
                 channel={channel}
@@ -750,7 +775,7 @@ export function InboxClient({
                   loadConversations()
                 }}
                 onUnsent={() => setUnsent(unsentTexts(channelRef.current))}
-              />
+              />}
             </>
           )}
         </div>
@@ -763,6 +788,7 @@ export function InboxClient({
           wide={compact || narrow}
           onBack={back}
           onToast={toast}
+          onBlock={(on) => setBlocked(active, on)}
         />
       )}
 

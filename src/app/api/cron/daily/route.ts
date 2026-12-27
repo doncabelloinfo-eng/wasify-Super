@@ -5,6 +5,7 @@ import { getShopifyConfig } from '@/lib/shopify/admin'
 import { syncStore } from '@/lib/shopify/sync'
 import { recomputeRfm, refreshSegment } from '@/lib/engines/segments'
 import { countOldRows, pruneOldRows, nullProcessedWebhookPayloads } from '@/lib/retention'
+import { checkCredit } from '@/lib/ai/voice'
 import { checkStorage, runCleanup } from '@/lib/b2b/cleanup'
 import { getB2bConfig } from '@/lib/b2b/config'
 import { syncPriceList } from '@/lib/b2b/shopify'
@@ -89,6 +90,7 @@ export async function GET(request: Request) {
         if (!prices.ok) errors.push(`prices ${profile.id}: ${prices.error}`)
       }
       await checkStorage(db, profile.id)
+      await checkCredit(db, profile.id)
       if (config.retention_mode !== 'off') reports[profile.id] = await runCleanup(db, profile.id, config.retention_mode)
     } catch (e: any) {
       errors.push(`b2b ${profile.id}: ${e?.message ?? e}`)

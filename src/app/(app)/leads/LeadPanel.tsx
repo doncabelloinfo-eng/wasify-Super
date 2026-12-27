@@ -9,7 +9,7 @@ import { mediaSrc } from '@/lib/whatsapp/media-ref'
 import { formatPhone } from '@/lib/phone'
 import { MoveBox } from './MoveBox'
 
-const FIELDS = ['business_name', 'segment', 'postal_code', 'link', 'address', 'tax_id', 'provinces', 'sales_points'] as const
+const FIELDS = ['business_name', 'segment', 'postal_code', 'link', 'address', 'city', 'tax_id', 'provinces', 'sales_points'] as const
 const JOB_TONE: Record<string, PillTone> = { done: 'green', failed: 'red', held: 'amber', pending: 'blue', running: 'blue', cancelled: 'gray' }
 const JOB_LABEL: Record<string, string> = { done: 'Sent', failed: 'Failed', held: 'Waiting for you', pending: 'Scheduled', running: 'Sending', cancelled: 'Cancelled' }
 const gidNumber = (gid: string) => gid.split('/').pop()
@@ -24,7 +24,6 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
   const [kit, setKit] = useState('')
   const [tracking, setTracking] = useState('')
   const [busy, setBusy] = useState('')
-  const [confirming, setConfirming] = useState(false)
   const [moving, setMoving] = useState<StageKey | null>(null)
 
   const show = useCallback((json: any) => {
@@ -81,7 +80,6 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
     const json = saved && (body ? await change('POST', body) : saved)
     if (json) toast(json.message ?? done)
     setBusy('')
-    setConfirming(false)
   }
 
   async function startMove(to: StageKey) {
@@ -96,6 +94,11 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
     setMoving(to)
   }
 
+  async function approve() {
+    const yes = await ask({ title: 'Approve this account?', body: `${title} can then sign in to the shop and order at wholesale prices.`, yes: 'Approve account' })
+    if (yes !== null) run('approve', { action: 'approve' }, 'Account open')
+  }
+
   async function close() {
     if (unsaved && (await ask({ title: 'Close without saving?', body: 'What you typed is not saved yet.', yes: 'Close without saving', danger: true })) === null) return
     onClose()
@@ -105,8 +108,9 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
   const proof = lead && (!!lead.verification_note || data.media.length > 0)
   const link = trackingLink(tracking)
   const typed = data ? kitRule(data.offer, (form.segment || null) as any) : null
-  /** The automatic account request, while it is not done. */
-  const request = !lead?.shopify_company_id && data?.jobs.find((j: any) => j.kind === 'SHOPIFY_REQUEST' && ['pending', 'running', 'failed'].includes(j.status))
+  /** The automatic work in Shopify, while it is not done. */
+  const request = data?.jobs.find((j: any) => j.kind === 'SHOPIFY_REQUEST' && ['pending', 'running', 'failed'].includes(j.status))
+  const missing = lead ? [!contact?.email && 'email', !lead.address && 'address', !lead.city && 'city', !lead.postal_code && 'postal code', !lead.tax_id && 'NIF'].filter(Boolean) : []
   const title = lead ? lead.business_name || contact?.name || 'Lead' : 'Lead'
 
   return (
@@ -120,6 +124,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
             <Pill tone={STAGE_TONE[lead.stage as StageKey]}>{stageDef(lead.stage).name}</Pill>
             {lead.is_test && <Pill tone="blue">Test lead — nobody is messaged</Pill>}
             {contact?.opt_in_status === 'opted_out' && <Pill tone="red">Said STOP</Pill>}
+            {contact?.is_blocked && <Pill tone="red">Number blocked</Pill>}
             <span style={{ color: 'var(--w-muted)' }}>{[contact?.name, contact?.phone && formatPhone(contact.phone), contact?.email].filter(Boolean).join(' · ') || 'No contact details'}</span>
             {data.conversation_id && (
               <span className="ml-auto flex gap-3">
@@ -204,7 +209,8 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
               </Select>
               <Input label="Postal code" inputMode="numeric" value={form.postal_code} onChange={(e) => setForm({ ...form, postal_code: e.target.value })} hint={lead.segment === 'DIS' ? undefined : ZONE[lead.zone_status]} />
               <Input label="Instagram, web or Google Maps" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} />
-              <Input label="Shipping address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+              <Input label="Shipping address" placeholder="Street and number" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
+              <Input label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
               <Input label="NIF" value={form.tax_id} onChange={(e) => setForm({ ...form, tax_id: e.target.value })} />
               {form.segment === 'DIS' && (
                 <>
@@ -228,21 +234,23 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
 
           <Section title="Shopify">
             <div className="flex flex-wrap items-center gap-2">
-              {lead.shopify_customer_id ? <Pill tone="green">Customer saved</Pill> : lead.verified_at && (
-                <Button loading={busy === 'shopify'} onClick={() => run('shopify', { action: 'shopify' }, 'Customer saved in Shopify')}>Save as customer</Button>
+              {lead.shopify_customer_id && <Pill tone="green">Customer saved</Pill>}
+              {lead.account_active_at ? <Pill tone="green">Account open, can order</Pill> : lead.shopify_company_id && <Pill tone="amber">Cannot order yet</Pill>}
+              {lead.shopify_company_id && !lead.account_active_at && (
+                <Button variant="primary" disabled={!!busy} loading={busy === 'approve'} onClick={approve}>Approve account…</Button>
               )}
-              {lead.account_active_at ? <Pill tone="green">Account approved</Pill> : lead.shopify_company_id ? <Pill tone="amber">Account waiting for your approval</Pill> : confirming ? (
-                <>
-                  <span>Create {lead.business_name || contact?.name} as a company, without permission to order?</span>
-                  <Button variant="primary" loading={busy === 'company'} onClick={() => run('company', { action: 'company' }, 'Company requested')}>Create</Button>
-                  <Button variant="ghost" onClick={() => setConfirming(false)}>Cancel</Button>
-                </>
-              ) : <Button onClick={() => setConfirming(true)}>Request company account</Button>}
-              {lead.shopify_company_id && data.admin_url && (
-                <a href={`${data.admin_url}/companies/${gidNumber(lead.shopify_company_id)}`} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: 'var(--w-green-text)' }}>Open in Shopify ›</a>
+              <Button variant={lead.shopify_customer_id ? 'ghost' : 'secondary'} disabled={!!busy} loading={busy === 'company'} onClick={() => run('company', { action: 'company' }, 'Saved in Shopify')}>
+                {lead.shopify_customer_id ? 'Update in Shopify' : 'Save in Shopify'}
+              </Button>
+              {data.admin_url && lead.shopify_customer_id && (
+                <a href={`${data.admin_url}/customers/${gidNumber(lead.shopify_customer_id)}`} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: 'var(--w-green-text)' }}>Customer ›</a>
+              )}
+              {data.admin_url && lead.shopify_company_id && (
+                <a href={`${data.admin_url}/companies/${gidNumber(lead.shopify_company_id)}`} target="_blank" rel="noreferrer" className="font-semibold no-underline" style={{ color: 'var(--w-green-text)' }}>Company ›</a>
               )}
             </div>
-            {request && <p className="mt-2 text-[12px]" style={{ color: request.status === 'failed' ? 'var(--w-error-text)' : 'var(--w-muted)' }}>{request.status === 'failed' ? `The automatic request failed: ${request.last_error}` : 'The account request is on its way.'}</p>}
+            {missing.length > 0 && <p className="mt-2 text-[12px]" style={{ color: 'var(--w-muted)' }}>Still missing for Shopify: {missing.join(', ')}. Whatever comes in, here or in the chat, goes to Shopify by itself.</p>}
+            {request && <p className="mt-2 text-[12px]" style={{ color: request.status === 'failed' ? 'var(--w-error-text)' : 'var(--w-muted)' }}>{request.status === 'failed' ? `Shopify did not take it: ${request.last_error}` : 'On its way to Shopify.'}</p>}
           </Section>
 
           {data.orders.length > 0 && (

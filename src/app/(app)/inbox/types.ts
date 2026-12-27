@@ -27,6 +27,7 @@ export type Conv = {
     rfm_segment: string | null
     locale: string | null
     opt_in_status: string | null
+    is_blocked: boolean
   } | null
 }
 

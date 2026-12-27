@@ -4,9 +4,10 @@ import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useState } from 'react'
 import {
   Button, Card, CardTitle, ErrorState, Input, Modal, Page, PageHeader, Pill, Select,
-  Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, relTime, useAsk, useToast,
+  Table, TableSkeleton, Td, Th, Textarea, Toggle, ToastProvider, relTime, shortDate, useAsk, useToast,
 } from '@/components/ui'
 import { IconPlus, IconTrash } from '@/components/icons'
+import { useBlockNumber } from '@/components/useBlockNumber'
 import { PhoneApp } from '@/components/phone/PhoneApp'
 import { OfferForm } from './OfferForm'
 import { formatPhone } from '@/lib/phone'
@@ -23,9 +24,9 @@ const TIMEZONES = [
   'Asia/Dubai', 'Asia/Karachi', 'Asia/Kolkata', 'UTC',
 ]
 
-const SECTIONS = ['Business profile', 'Offer', 'Phone app', 'Business hours', 'Team', 'Quick replies', 'People who said stop', 'Danger zone'] as const
+const SECTIONS = ['Business profile', 'Offer', 'Phone app', 'Business hours', 'Team', 'Quick replies', 'Blocked numbers', 'People who said stop', 'Danger zone'] as const
 /** /settings?s=quick opens that part. */
-const LINK: Record<string, (typeof SECTIONS)[number]> = { offer: 'Offer', phone: 'Phone app', quick: 'Quick replies', stop: 'People who said stop' }
+const LINK: Record<string, (typeof SECTIONS)[number]> = { offer: 'Offer', phone: 'Phone app', quick: 'Quick replies', blocked: 'Blocked numbers', stop: 'People who said stop' }
 /** The parts with fields that wait for the Save button. Everywhere else a change is saved at once. */
 const WITH_SAVE = ['Business profile', 'Business hours']
 
@@ -43,6 +44,8 @@ export default function SettingsPage() {
 function SettingsScreen() {
   const toast = useToast()
   const ask = useAsk()
+  const block = useBlockNumber()
+  const [toBlock, setToBlock] = useState('')
   const link = useSearchParams().get('s')
   const [data, setData] = useState<any>(null)
   const [error, setError] = useState('')
@@ -111,6 +114,10 @@ function SettingsScreen() {
   const hours: any[] = form?.business_hours?.length
     ? form.business_hours
     : DAYS.map((_, i) => ({ day: i, open: '09:00', close: '18:00', closed: i === 0 || i === 6 }))
+
+  const blocked = (data?.suppression ?? []).filter((s: any) => s.blocked_at)
+  /** Blocked by the team is not the same as asked us to stop. Somebody can be both. */
+  const stops = (data?.suppression ?? []).filter((s: any) => s.reason !== 'blocked')
 
   return (
     <Page>
@@ -418,6 +425,45 @@ function SettingsScreen() {
             </Card>
           )}
 
+          {section === 'Blocked numbers' && (
+            <Card padding={0}>
+              <div className="px-5 pb-1 pt-5">
+                <CardTitle
+                  title="Blocked numbers"
+                  sub="Nothing they write or say on WhatsApp gets in: no chat, no alert, no AI and no voice credit used"
+                />
+                <form
+                  className="mb-3 flex flex-wrap items-end gap-2.5"
+                  onSubmit={async (e) => { e.preventDefault(); if (toBlock.trim() && (await block(toBlock, true))) { setToBlock(''); load() } }}
+                >
+                  <Input className="w-[240px]" label="Block a number" inputMode="tel" placeholder="+34 600 123 456" value={toBlock} onChange={(e) => setToBlock(e.target.value)} />
+                  <Button disabled={!toBlock.trim()}>Block…</Button>
+                </form>
+              </div>
+              {blocked.length === 0 ? (
+                <div className="px-5 pb-5 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
+                  Nobody is blocked. You can also block someone from their chat in the inbox.
+                </div>
+              ) : (
+                <ul className="m-0 list-none p-0">
+                  {blocked.map((s: any) => (
+                    <li key={s.id} className="flex items-center gap-3 px-5 py-3" style={{ borderTop: '1px solid var(--w-border)' }}>
+                      <div className="min-w-0 flex-1">
+                        <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12.5 }}>{formatPhone(s.phone)}</div>
+                        <div className="mt-0.5 text-[12px]" style={{ color: 'var(--w-muted)' }}>
+                          Blocked on {shortDate(s.blocked_at)}
+                          {s.blocked_count > 0 && ` · ${s.blocked_count} ${s.blocked_count === 1 ? 'message' : 'messages'} kept out`}
+                          {s.blocked_by_meta && ' · WhatsApp stops them too'}
+                        </div>
+                      </div>
+                      <Button size="sm" onClick={async () => { if (await block(s.phone, false)) load() }}>Unblock</Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          )}
+
           {section === 'People who said stop' && (
             <Card padding={0}>
               <div className="px-5 pb-1 pt-5">
@@ -440,7 +486,7 @@ function SettingsScreen() {
                   what sinks the WhatsApp quality rating — review before clearing.
                 </div>
               )}
-              {data.suppression.length + data.emailStops.length === 0 ? (
+              {stops.length + data.emailStops.length === 0 ? (
                 <div className="px-5 pb-5 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
                   Empty. Anyone who sends STOP, BAJA, PARAR or UNSUBSCRIBE lands here automatically.
                 </div>
@@ -479,7 +525,7 @@ function SettingsScreen() {
                         </Td>
                       </tr>
                     ))}
-                    {data.suppression.map((s: any) => (
+                    {stops.map((s: any) => (
                       <tr key={s.id}>
                         <Td style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 12 }}>
                           {formatPhone(s.phone)}

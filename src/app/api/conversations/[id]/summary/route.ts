@@ -12,7 +12,7 @@ const tooMany = makeRateLimiter(30, 60_000)
 
 async function current(db: any, id: string) {
   const [{ data: conv }, { data: last }, { data: inbound }] = await Promise.all([
-    db.from('conversations').select('ai_summary, ai_summary_for, ai_summary_at').eq('id', id).maybeSingle(),
+    db.from('conversations').select('ai_summary, ai_summary_for, ai_summary_at, contacts:contact_id (is_blocked)').eq('id', id).maybeSingle(),
     db.from('messages').select('id, sender_type').eq('conversation_id', id).or('sender_type.eq.customer,status.neq.failed')
       .order('created_at', { ascending: false }).order('received_at', { ascending: false }).limit(1).maybeSingle(),
     db.from('messages').select('id').eq('conversation_id', id).eq('sender_type', 'customer').limit(1).maybeSingle(),
@@ -29,8 +29,8 @@ export async function GET(_request: Request, { params }: Params) {
     return {
       summary: conv.ai_summary ?? null,
       at: conv.ai_summary_at,
-      // Our own messages alone need no summary.
-      stale: agentConfigured() && inbound && !!last && last.id !== conv.ai_summary_for,
+      // Our own messages alone need no summary, and a blocked number is not worth one.
+      stale: agentConfigured() && !conv.contacts?.is_blocked && inbound && !!last && last.id !== conv.ai_summary_for,
       waiting: last?.sender_type === 'customer',
     }
   })

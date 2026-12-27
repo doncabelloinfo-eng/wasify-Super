@@ -39,10 +39,11 @@ export async function DELETE(request: Request) {
 
     const { data: row } = await supabase
       .from('suppression_list')
-      .select('contact_id')
+      .select('contact_id, blocked_at')
       .eq('id', id)
       .maybeSingle()
 
+    if (row?.blocked_at) badRequest('This number is blocked. Unblock it first.')
     await supabase.from('suppression_list').delete().eq('id', id)
 
     if (row?.contact_id) {

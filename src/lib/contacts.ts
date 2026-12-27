@@ -73,6 +73,7 @@ export async function findOrCreateContact(
       city: seed.city ?? null,
       source: seed.source ?? 'whatsapp',
       shopify_customer_id: seed.shopify_customer_id ?? null,
+      is_blocked: !!(await blockedRow(db, userId, digits)),
     })
     .select('id, phone')
     .single()
@@ -209,6 +210,20 @@ export async function isSuppressed(db: DB, userId: string, phone: string): Promi
     .like('phone', `%${digits.slice(-8)}`)
     .limit(20)
   return (data ?? []).some((r: any) => phonesMatch(r.phone, digits))
+}
+
+/** The entry of a blocked number, or null. Blocked is more than "stop": nothing they write is read either. */
+export async function blockedRow(db: DB, userId: string, phone: string): Promise<any | null> {
+  const digits = sanitizePhone(phone)
+  if (!digits) return null
+  const { data } = await db
+    .from('suppression_list')
+    .select('id, phone, reason, blocked_count, blocked_by_meta')
+    .eq('user_id', userId)
+    .not('blocked_at', 'is', null)
+    .like('phone', `%${digits.slice(-8)}`)
+    .limit(20)
+  return (data ?? []).find((r: any) => phonesMatch(r.phone, digits)) ?? null
 }
 
 /** Log an activity-feed entry. Never throws — the feed is not load-bearing. */

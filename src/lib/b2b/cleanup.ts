@@ -166,7 +166,7 @@ export async function forgetLead(db: any, userId: string, contactId: string, own
   if (deals.length) await db.from('deals').update({ title: 'Deleted lead' }).in('id', deals).eq('user_id', userId)
   const { error } = await db.from('b2b_leads')
     .update({
-      raw_answers: [], business_name: null, link: null, provinces: null, sales_points: null, address: null, tax_id: null,
+      raw_answers: [], business_name: null, link: null, provinces: null, sales_points: null, address: null, city: null, tax_id: null,
       verification_note: null, verification_media: [], kit_products: [], cleaned_at: now,
     })
     .in('id', own.map((l) => l.id)).eq('user_id', userId)

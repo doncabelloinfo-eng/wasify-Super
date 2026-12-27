@@ -22,7 +22,7 @@ export async function POST(request: Request) {
     if (!agentConfigured()) badRequest('Add ANTHROPIC_API_KEY in Vercel first.')
     if (tooMany(userId)) throw new HttpError(429, 'Too many requests at once. Wait a minute.')
     try {
-      return { meaning: await explainText(message, offerOf(await getB2bConfig(supabase, userId))) }
+      return { meaning: await explainText(userId, message, offerOf(await getB2bConfig(supabase, userId))) }
     } catch (e) {
       if (e instanceof AssistError) throw new HttpError(502, e.message)
       throw e

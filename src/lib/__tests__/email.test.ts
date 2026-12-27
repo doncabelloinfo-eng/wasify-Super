@@ -100,7 +100,7 @@ describe('the flow by email', () => {
     expect(kindLabel('E:M10:77')).toBe('Reorder')
     expect(namedMessage('E:M6', 'TIE')?.config.template_name).toBe(MESSAGES.M6_TIE.template)
     for (const k of ['M1', 'E:M1', 'M10:77', 'W2', 'M8B']) expect(isMessageKind(k), k).toBe(true)
-    for (const k of ['CAPI:nuevo', 'SHOPIFY_CUSTOMER', 'SHOPIFY_REQUEST']) expect(isMessageKind(k), k).toBe(false)
+    for (const k of ['CAPI:nuevo', 'SHOPIFY_REQUEST']) expect(isMessageKind(k), k).toBe(false)
   })
   it('gives every message a subject and a signature', () => {
     for (const [k, def] of Object.entries(MESSAGES)) expect(def.subject.length, k).toBeGreaterThan(5)
@@ -152,7 +152,9 @@ describe('company request', () => {
   it('never sends the contact along with the company, which would let it order', () => {
     const source = read('src/lib/b2b/shopify.ts')
     expect(source).not.toMatch(/companyContact:\s*\{/)
-    expect(source).not.toContain('companyContactAssignRole')
+    // Permission is given in one place only, and that place is not the sync.
+    expect(source.split('companyContactAssignRole(').length).toBe(2)
+    expect(source.indexOf('companyContactAssignRole(')).toBeGreaterThan(source.indexOf('export async function openAccount'))
   })
   it('looks at B2B orders before the consumer switch, and nothing else', () => {
     const route = read('src/app/api/shopify/webhook/route.ts')

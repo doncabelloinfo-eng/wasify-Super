@@ -50,7 +50,7 @@ export function MessageBubble({ message: m, showDivider, voiceReady, onVoice }: 
   message: Msg
   showDivider: boolean
   voiceReady: boolean
-  onVoice: (voice: VoiceNote) => void
+  onVoice: (patch: { voice: VoiceNote; media_url: string | null }) => void
 }) {
   const outbound = m.sender_type !== 'customer'
   const mail = m.channel === 'email'
@@ -107,14 +107,13 @@ export function MessageBubble({ message: m, showDivider, voiceReady, onVoice }: 
               />
             )}
 
-            {m.content_type === 'audio' && mediaSrc(m) && (
-              <audio controls preload="none" src={mediaSrc(m)!} className="mb-1 h-10 w-[min(280px,62vw)]" />
-            )}
-            {m.content_type === 'audio' && m.media_url && !outbound && (
-              <VoiceText messageId={m.id} voice={m.voice} canRead={voiceReady} onRead={onVoice} />
-            )}
+            {m.content_type === 'audio' && (outbound ? (
+              mediaSrc(m) && <audio controls preload="none" src={mediaSrc(m)!} className="mb-1 h-10 w-[min(280px,62vw)]" />
+            ) : (m.media_url || m.voice) && (
+              <VoiceText messageId={m.id} src={mediaSrc(m)} voice={m.voice} recorded={!!m.media_url} canExplain={voiceReady} onRead={onVoice} />
+            ))}
 
-            {(m.content_type === 'document' || m.content_type === 'video' || (m.content_type === 'audio' && !m.media_url)) && (
+            {(m.content_type === 'document' || m.content_type === 'video' || (m.content_type === 'audio' && !m.media_url && !m.voice?.text)) && (
               <div
                 className="mb-1 flex items-center gap-2 rounded-md px-2 py-1.5"
                 style={{ background: 'rgba(0,0,0,.05)' }}

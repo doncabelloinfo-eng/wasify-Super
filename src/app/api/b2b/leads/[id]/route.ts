@@ -1,12 +1,13 @@
+import { after } from 'next/server'
 import { withAuth, jsonBody, badRequest, notFound } from '@/lib/api'
 import { createServiceClient } from '@/lib/supabase/server'
 import { getB2bConfig } from '@/lib/b2b/config'
 import { isStageKey, SEGMENT_LABEL, trackingLink, type Segment } from '@/lib/b2b/facts'
 import { spanishPostalCode } from '@/lib/b2b/form'
 import { runDueJobs, runJob } from '@/lib/b2b/jobs'
-import { refreshZone, setSegment } from '@/lib/b2b/leads'
+import { refreshZone, setSegment, toShopify } from '@/lib/b2b/leads'
 import { kitRule, offerOf } from '@/lib/b2b/offer'
-import { requestLeadCompany, syncLeadCustomer } from '@/lib/b2b/shopify'
+import { openAccount, syncLead } from '@/lib/b2b/shopify'
 import { moveLead } from '@/lib/b2b/stages'
 import { factsOf, messageDone, toFlow } from '@/lib/workflows/engine'
 import { library, nodeOfJob, templateNames, wordsOf } from '@/lib/workflows/message'
@@ -20,7 +21,7 @@ type Params = { params: Promise<{ id: string }> }
 
 async function detail(supabase: any, id: string) {
   const { data: lead } = await supabase
-    .from('b2b_leads').select('*, contacts:contact_id (id, name, phone, email, opt_in_status, chat_summary)').eq('id', id).maybeSingle()
+    .from('b2b_leads').select('*, contacts:contact_id (id, name, phone, email, opt_in_status, is_blocked, chat_summary)').eq('id', id).maybeSingle()
   if (!lead) notFound('Lead not found')
   const [config, jobs, conversation, media, orders, shop, rows] = await Promise.all([
     getB2bConfig(supabase, lead.user_id),
@@ -66,7 +67,7 @@ export async function GET(_request: Request, { params }: Params) {
   return withAuth(({ supabase }) => detail(supabase, id))
 }
 
-const TEXT_FIELDS = ['business_name', 'link', 'provinces', 'sales_points', 'address', 'tax_id', 'verification_note']
+const TEXT_FIELDS = ['business_name', 'link', 'provinces', 'sales_points', 'address', 'city', 'tax_id', 'verification_note']
 
 /** Correct the details of a lead by hand. */
 export async function PATCH(request: Request, { params }: Params) {
@@ -102,6 +103,10 @@ export async function PATCH(request: Request, { params }: Params) {
       if (body.segment !== lead.segment) await setSegment(supabase, lead, body.segment as Segment)
     }
     if (patch.postal_code) await refreshZone(supabase, lead)
+    // Not the kit list or the tracking link: those stay with us.
+    if (body.segment || Object.keys(patch).some((k) => !['tracking_url', 'kit_products', 'verification_note'].includes(k))) {
+      after(() => toShopify(createServiceClient(), lead))
+    }
     return detail(supabase, id)
   })
 }
@@ -161,18 +166,21 @@ export async function POST(request: Request, { params }: Params) {
       case 'zone':
         await refreshZone(db, lead)
         break
-      case 'shopify': {
-        const res = await syncLeadCustomer(db, lead)
-        if (res.result === 'cancel') badRequest(`Not saved: ${res.reason}`)
-        if (res.result === 'retry' || res.result === 'fail') badRequest(`Not saved: ${res.error}`)
-        break
-      }
       case 'company': {
-        const res = await requestLeadCompany(db, lead)
+        const res = await syncLead(db, lead)
         if (!res.ok) badRequest(res.error)
         // Done by hand: a queued or failed automatic try has nothing left to do.
         await db.from('b2b_jobs').update({ status: 'done', last_error: null }).eq('lead_id', id).eq('kind', 'SHOPIFY_REQUEST').in('status', ['pending', 'held', 'failed', 'cancelled'])
-        message = res.warning ?? (res.existing ? 'They already had a company in Shopify. The lead is linked to it.' : 'Company request created. Approve it in Shopify when you are ready.')
+        message = res.warning ? `Saved in Shopify, but ${res.warning}`
+          : res.existing ? 'They already had a company in Shopify. The lead is linked to it.'
+          : res.companyId ? 'Customer and company are up to date in Shopify.' : 'Customer saved in Shopify. The company follows when you have their email.'
+        break
+      }
+      case 'approve': {
+        const res = await openAccount(db, lead)
+        if (!res.ok) badRequest(res.error)
+        await runDueJobs(db, { leadId: id })
+        message = 'Account open. They can order at wholesale prices now.'
         break
       }
       default:

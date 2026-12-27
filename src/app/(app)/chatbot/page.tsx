@@ -268,6 +268,9 @@ function ChatbotScreen() {
             )}
           </Card>
 
+          <ClaudeCredit ai={data.ai} />
+          <VoiceNotes voice={data.voice} />
+
           {/* AI agent */}
           <Card>
             <CardTitle
@@ -360,6 +363,143 @@ function ChatbotScreen() {
 }
 
 /* ------------------------------------------------------------------ */
+
+const usd = (n: number) => `$${n.toFixed(2)}`
+
+/** The Claude credit that comes every month: what this app has used of it. */
+function ClaudeCredit({ ai }: { ai: any }) {
+  const toast = useToast()
+  const [credit, setCredit] = useState<any>(ai.credit)
+  if (!credit) return null
+  const used = Math.min(100, (credit.spent / credit.credit) * 100)
+  const out = credit.refused || credit.left <= 0
+  const low = !out && credit.left < credit.credit * 0.2
+
+  async function save(patch: any) {
+    const res = await fetch('/api/chatbot', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
+    }).catch(() => null)
+    const json = await res?.json().catch(() => null)
+    if (!res?.ok || !json?.credit) return toast(json?.error ?? 'Could not save. Try again.', 'red')
+    setCredit(json.credit)
+    toast('Saved')
+  }
+  const changed = (key: 'ai_credit' | 'ai_credit_day', now: number) => (e: any) => {
+    if (e.target.value && Number(e.target.value) !== now) save({ [key]: Number(e.target.value) })
+  }
+
+  return (
+    <Card className="mb-4">
+      <CardTitle
+        title="Claude credit"
+        sub="What the AI agent, summaries, writing and photo checks cost"
+        right={out ? <Pill tone="red">Credit used up</Pill> : low ? <Pill tone="red">Little credit left</Pill> : <Pill tone="green">{usd(credit.left)} left</Pill>}
+      />
+      <div className="h-2 overflow-hidden rounded-full" style={{ background: 'var(--w-border)' }}>
+        <div className="h-full rounded-full" style={{ width: `${used}%`, background: out || low ? 'var(--w-error-text)' : 'var(--w-btn)' }} />
+      </div>
+      <dl className="m-0 mt-3 flex flex-wrap gap-x-8 gap-y-2 text-[12.5px]">
+        {[
+          ['Left', usd(Math.max(0, credit.left))], ['Used', `${usd(credit.spent)} of ${usd(credit.credit)}`], ['Requests', num(credit.calls)],
+          ['Next credit', new Date(credit.renews).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })],
+        ].map(([name, value]) => (
+          <div key={name}>
+            <dt style={{ color: 'var(--w-muted)' }}>{name}</dt>
+            <dd className="m-0 text-[15px] font-semibold">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {credit.refused && (
+        <div className="mt-2 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>
+          Claude refused a request because the account has no credit, although this app used only {usd(credit.spent)}. Something else uses the same account, or the monthly credit is not linked to it yet.
+        </div>
+      )}
+      {credit.unpriced > 0 && (
+        <div className="mt-2 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>
+          The price of {ai.model} is not known here, so {num(credit.unpriced)} requests are missing from this figure.
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap gap-3">
+        <Input key={`credit-${credit.credit}`} className="w-[150px]" label="Credit per month ($)" type="number" min={1} defaultValue={credit.credit} onBlur={changed('ai_credit', credit.credit)} />
+        <Input key={`day-${credit.day}`} className="w-[150px]" label="Day it comes (1 to 31)" type="number" min={1} max={31} defaultValue={credit.day} onBlur={changed('ai_credit_day', credit.day)} />
+      </div>
+      <div className="mt-3 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
+        Counted by this app at Anthropic&apos;s prices. What is left does not carry over to the next month. You get an alert when a fifth is left. The exact balance is in the{' '}
+        <a href="https://platform.claude.com/spending/billing" target="_blank" rel="noreferrer" className="font-semibold underline">Claude Console</a>.
+      </div>
+    </Card>
+  )
+}
+
+/** What writes voice notes down, and how much of it is left. */
+function VoiceNotes({ voice }: { voice: any }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [checked, setChecked] = useState<any>(null)
+  const report = checked?.report ?? voice.report
+  const usedUp = checked?.test.ok ? report?.credit != null && report.credit <= 0 : voice.used_up
+  const low = report?.credit != null && report.credit < voice.low
+
+  async function check() {
+    setBusy(true)
+    setError('')
+    try {
+      const res = await fetch('/api/voice/credit', { method: 'POST' })
+      const json = await res.json().catch(() => null)
+      if (!res.ok || !json) throw new Error(json?.error ?? 'The check did not finish. Try again.')
+      setChecked(json)
+    } catch (e: any) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card className="mb-4">
+      <CardTitle
+        title="Voice notes"
+        sub={`Written down by ${voice.service}, model ${voice.model}`}
+        right={!voice.key ? <Pill tone="amber">Key missing</Pill> : usedUp ? <Pill tone="red">Credit used up</Pill> : low ? <Pill tone="red">Little credit left</Pill> : <Pill tone="green">On</Pill>}
+      />
+      {!voice.key ? (
+        <div className="text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
+          Add {voice.key_name} in Vercel and redeploy. Until then every voice note comes to you.
+        </div>
+      ) : (
+        <>
+          <dl className="m-0 flex flex-wrap gap-x-8 gap-y-2 text-[12.5px]">
+            <div>
+              <dt style={{ color: 'var(--w-muted)' }}>Credit left</dt>
+              <dd className="m-0 text-[15px] font-semibold">{report?.credit != null ? `$${report.credit.toFixed(2)}` : 'Not known'}</dd>
+            </div>
+            <div>
+              <dt style={{ color: 'var(--w-muted)' }}>Used this month</dt>
+              <dd className="m-0 text-[15px] font-semibold">{report?.minutes != null ? `${num(report.minutes)} min` : 'Not known'}</dd>
+            </div>
+          </dl>
+          <div className="mt-2 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
+            {report?.credit == null && report && !report.error
+              ? 'This key may not see the credit. A key with the Admin role can.'
+              : `You get an alert below $${voice.low}.`}
+            {report && ` Checked ${relTime(report.at)}.`}
+          </div>
+          {report?.error && <div className="mt-2 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>{report.error}</div>}
+          <div className="mt-3 flex flex-wrap items-center gap-2.5">
+            <Button size="sm" onClick={check} disabled={busy}>{busy ? 'Checking…' : 'Check now'}</Button>
+            {checked && (checked.test.ok
+              ? <Pill tone="green">Works</Pill>
+              : <span className="text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>{checked.test.error}</span>)}
+          </div>
+        </>
+      )}
+      {error && <div className="mt-2 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>{error}</div>}
+      <div className="mt-3 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
+        The recording is deleted once it is written down. Notes over 2 minutes, and ones that cannot be read, come to you with the recording.
+      </div>
+    </Card>
+  )
+}
 
 /** Asks Claude four things about an invented salon. Nobody receives anything. */
 function KeyTest() {

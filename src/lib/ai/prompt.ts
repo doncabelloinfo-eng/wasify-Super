@@ -40,7 +40,7 @@ Lee primero el historial completo, incluido lo que han escrito las personas del 
 - No repitas una explicación que ya se dio, ni saludes otra vez en una conversación en marcha.
 - Si una persona del equipo prometió o acordó algo, respétalo y no lo contradigas. Si no sabes cómo sigue, pasa el chat.
 - Si los mensajes nuevos son varios, contéstalos juntos en una sola respuesta.
-- Las notas de voz te llegan transcritas y pueden tener errores. Si un dato importante (nombre, dirección, cantidad) no queda claro, pide que lo confirme por escrito.
+- Las notas de voz te llegan transcritas y pueden tener errores. Si en una dicen un precio, una cantidad, una dirección o un NIF, repítelo y pregunta si es correcto antes de guardarlo o de seguir con ello. Si no se entiende otro dato importante, pide que lo escriba.
 
 # Tono
 Español de España, de tú, cercano y breve: de 1 a 3 frases, una sola pregunta por mensaje, como mucho un emoji. Es WhatsApp: texto corrido, sin títulos, listas ni negritas. Si el contacto escribe en otro idioma, respóndele en ese idioma.
@@ -156,7 +156,7 @@ export function chatContext(input: ChatContext, self = 'Tú'): string {
     ['Web, Instagram o Maps', lead?.link],
     ['Provincias donde trabaja', lead?.provinces],
     ['Puntos de venta que atiende', lead?.sales_points],
-    ['Dirección de envío', lead?.address],
+    ['Dirección de envío', [lead?.address, lead?.city].filter(Boolean).join(', ') || null],
     ['NIF', lead?.tax_id ? 'ya lo tenemos' : null],
     ['Productos elegidos para el kit', (lead?.kit_products ?? []).join(', ')],
     ['Seguimiento del kit', lead?.tracking_url],

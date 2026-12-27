@@ -6,7 +6,7 @@ import { SEGMENT_LABEL, type Segment } from './facts'
 import { parseMetaLead, type MetaLead } from './form'
 import { alertOwner } from './handoff'
 import { contactReplied, leadCorrected, leadNews, stopLead } from '@/lib/workflows/engine'
-import { canEmailLead, enqueueJob, runDueJobs } from './jobs'
+import { canEmailLead, enqueueJob, repeatJob, runDueJobs } from './jobs'
 import { checkZone } from './shopify'
 import { ensureB2bPipeline, moveLead } from './stages'
 
@@ -114,6 +114,9 @@ export async function saveMetaLead(
       link: p.link,
       provinces: p.provinces,
       sales_points: p.salesPoints,
+      address: p.address,
+      city: p.city,
+      tax_id: p.taxId,
     })
     .select('*')
     .single()
@@ -167,12 +170,12 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
       await db.from('b2b_leads').update({ contact_id: contact.id, duplicate_of: open.id }).eq('id', lead.id)
       const fill: Record<string, unknown> = {}
       // A tick given later counts; an empty box later takes nothing back.
-      for (const k of ['business_name', 'business_type', 'postal_code', 'link', 'provinces', 'sales_points', 'consent', 'call_consent']) {
+      for (const k of ['business_name', 'business_type', 'postal_code', 'link', 'provinces', 'sales_points', 'address', 'city', 'tax_id', 'consent', 'call_consent']) {
         if (!open[k] && lead[k]) fill[k] = lead[k]
       }
       if (Object.keys(fill).length) await db.from('b2b_leads').update(fill).eq('id', open.id)
       if (!open.segment && lead.segment) await setSegment(db, open, lead.segment)
-      await requestCompany(db, { ...open, ...fill })
+      await toShopify(db, { ...open, ...fill })
       await recordConsent(db, config, lead, contact)
       await notify(db, userId, 'info', `${who} sent the form again. It was added to the lead you already have.`, `/leads?id=${open.id}`)
       return
@@ -219,7 +222,7 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
   }
   await runDueJobs(db, { leadId: lead.id })
   // After the message on purpose: Shopify may be slow, the lead is waiting.
-  await requestCompany(db, lead)
+  await toShopify(db, lead)
 
   if (lead.segment === 'DIS') {
     await db.from('deals')
@@ -236,21 +239,29 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
 }
 
 /**
- * Ask Shopify for the company account as soon as we know enough. Queued once
- * per lead; without an email it waits until somebody has it.
+ * Bring Shopify up to date with a lead: customer, address, NIF and company.
+ * Called whenever a detail is new or was corrected, so what the form did not
+ * ask arrives there as soon as the chat brings it. Without an email there is
+ * a customer only: Shopify makes no company contact without one.
  */
-export async function requestCompany(db: any, lead: any) {
-  if (lead.is_test || lead.shopify_company_id || !lead.contact_id || !(lead.business_name || lead.segment)) return
+export async function toShopify(db: any, lead: any) {
+  if (lead.is_test || lead.duplicate_of || lead.cleaned_at || !lead.contact_id || !(lead.business_name || lead.segment)) return
+  // Not a business, or over before it reached the store.
+  if (lead.stage === 'no_cualificado' || (lead.closed_at && !lead.shopify_customer_id)) return
   try {
-    const config = await getB2bConfig(db, lead.user_id)
-    if (!config.company_request_enabled) return
-    const { data: contact } = await db.from('contacts').select('email').eq('id', lead.contact_id).maybeSingle()
-    if (!cleanEmail(contact?.email)) return
-    if (await enqueueJob(db, lead, 'SHOPIFY_REQUEST')) await runDueJobs(db, { leadId: lead.id })
+    if (!(await getB2bConfig(db, lead.user_id)).company_request_enabled) return
+    await repeatJob(db, lead, 'SHOPIFY_REQUEST')
+    await runDueJobs(db, { leadId: lead.id })
   } catch (e) {
     // The lead and its message matter more; the button in the lead is still there.
-    console.error('[leads] company request not queued', e)
+    console.error('[leads] not sent to Shopify', e)
   }
+}
+
+/** Somebody corrected the name, email or phone of a contact. */
+export async function contactToShopify(db: any, userId: string, contactId: string) {
+  const lead = await leadForContact(db, userId, contactId)
+  if (lead) await toShopify(db, lead)
 }
 
 async function recordConsent(db: any, config: B2bConfig, lead: any, contact: { id: string; phone: string }) {

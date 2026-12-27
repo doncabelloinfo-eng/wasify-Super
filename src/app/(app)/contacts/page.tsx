@@ -10,6 +10,7 @@ import {
 import {
   IconContacts, IconDownload, IconFilter, IconPlus, IconSearch, IconUpload, IconX,
 } from '@/components/icons'
+import { useBlockNumber } from '@/components/useBlockNumber'
 import { SegmentBuilder, emptyDefinition, useSegmentPreview, RfmPill } from '@/components/SegmentBuilder'
 import { SEGMENT_LABEL, STAGE_TONE, stageDef, type Segment, type StageKey } from '@/lib/b2b/facts'
 import { avatarColors, contactAddress, formatPhone, initialsOf } from '@/lib/phone'
@@ -1096,6 +1097,7 @@ function ContactDrawer({ id, onClose, onChanged }: { id: string; onClose: () => 
 
   const c = data?.contact
   const stopped = c?.opt_in_status === 'opted_out'
+  const block = useBlockNumber()
 
   async function send(url: string, method: string, body: unknown, key: string) {
     setBusy(key)
@@ -1163,9 +1165,13 @@ function ContactDrawer({ id, onClose, onChanged }: { id: string; onClose: () => 
             {c.phone && <span>{formatPhone(c.phone)}</span>}
             {c.email && <span>{c.email}</span>}
             <Pill tone={stopped ? 'red' : c.opt_in_status === 'opted_in' ? 'green' : 'gray'}>{CONSENT[c.opt_in_status] ?? 'Not asked'}</Pill>
+            {c.is_blocked && <Pill tone="red">Blocked</Pill>}
             <Button size="sm" loading={busy === 'consent'} onClick={changeConsent} style={{ marginLeft: 'auto' }}>
               {stopped ? 'Write to them again' : 'Stop messages'}
             </Button>
+            {c.phone && (
+              <Button size="sm" onClick={async () => { if (await block(c.phone, !c.is_blocked, c.name)) { load(); onChanged() } }}>{c.is_blocked ? 'Unblock' : 'Block'}</Button>
+            )}
           </div>
 
           {data.lead && <BusinessCard lead={data.lead} orders={data.b2b_orders} />}

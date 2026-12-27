@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
 
 // The Page, the dataset and their tokens come from Integrations > Meta alone.
 const SECRETS = ['email_api_key', 'email_webhook_secret'] as const
-const SWITCHES = ['intake_enabled', 'shopify_sync_enabled', 'capi_enabled', 'email_enabled', 'email_fallback_enabled', 'company_request_enabled'] as const
+const SWITCHES = ['intake_enabled', 'capi_enabled', 'email_enabled', 'email_fallback_enabled', 'company_request_enabled', 'account_auto_open'] as const
 const TEXTS = ['price_list_id', 'email_from_name'] as const
 
 /** What the flow sent in the last 7 days and how far it got, per channel. */

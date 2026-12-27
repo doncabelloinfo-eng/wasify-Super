@@ -202,10 +202,10 @@ export function SetupTab() {
       </Part>
 
       <Part id="shopify">
-        <CardTitle title="5. Shopify" sub="Verified businesses become customers. Prices are copied for the agent every night." right={data.shopify.connected ? <Pill tone="green">Connected</Pill> : <Pill tone="amber">Not connected</Pill>} />
+        <CardTitle title="5. Shopify" sub="Every lead becomes a customer. Prices are copied for the agent every night." right={data.shopify.connected ? <Pill tone="green">Connected</Pill> : <Pill tone="amber">Not connected</Pill>} />
         <div className="flex flex-col gap-3">
-          {toggle('company_request_enabled', 'Request a company account for every lead', 'Created from the lead’s details without permission to order. You approve it in Shopify', !data.shopify.connected && 'First connect Shopify in Integrations')}
-          {toggle('shopify_sync_enabled', 'Save verified leads as customers', 'Tags b2b and the type of business. Never marks them as subscribed to marketing', !data.shopify.connected && 'First connect Shopify in Integrations')}
+          {toggle('company_request_enabled', 'Save every lead in Shopify', 'Customer with address and tags, and a company that cannot order yet. New details follow by themselves. Never marks anyone as subscribed to marketing', !data.shopify.connected && 'First connect Shopify in Integrations')}
+          {toggle('account_auto_open', 'Open the account without asking me', 'Salons and shops can order at wholesale prices at once. Off: you press “Approve account” in the lead. Distributors always wait for you', !c.company_request_enabled && 'First switch on “Save every lead in Shopify”')}
           <Toggle
             checked={data.shopify.consumer_import} disabled={!!busy} label="Import consumer orders, carts and products"
             sub="Off for a B2B-only app. Order confirmations and cart reminders stop as well"

@@ -11,9 +11,12 @@ import { HANDOFF_LINE, openHandoff } from '@/lib/b2b/handoff'
 import { leadForContact } from '@/lib/b2b/leads'
 import { DEFAULT_OFFER, offerOf } from '@/lib/b2b/offer'
 import { moveLead } from '@/lib/b2b/stages'
+import { callClaude, noCredit } from './claude'
 import { checkReply } from './guard'
 import { conversationBrief, systemPrompt, type HistoryMessage } from './prompt'
-import { runTool, toolsFor, type ToolState } from './tools'
+import { openFacts } from './spoken'
+import { onCard, runTool, toolsFor, type ToolState } from './tools'
+import { forPerson, whyUnread } from './voice'
 
 /**
  * The Claude agent: reads the whole chat, answers the new messages.
@@ -142,7 +145,7 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
   const offer = offerOf(await getB2bConfig(db, userId))
   const state: ToolState = {
     db, userId, offer, contact, lead, conversationId, channel, amounts: [], handoff: null, optedOut: false, used: [],
-    mediaRefs: fresh.map((m) => m.media_url).filter((r): r is string => !!mediaPath(r)),
+    mediaRefs: fresh.filter((m) => m.content_type !== 'audio').map((m) => m.media_url).filter((r): r is string => !!mediaPath(r)), messages,
   }
   const log = { user_id: userId, conversation_id: conversationId, contact_id: contact.id, trigger_message_id: messageId, model: agentModel(), channel }
 
@@ -160,17 +163,29 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
   }
   const deliver = (body: string) => sendReply(db, { userId, conversationId, contact, body })
 
+  /* ---------------- voice notes a person must listen to ---------------- */
+  const note = fresh.find((m) => m.content_type === 'audio' && forPerson(m.voice))
+  if (note) {
+    const { text, meaning, seconds = 0 } = note.voice ?? {}
+    return handoff({
+      reason: text ? `Long voice note, ${Math.floor(seconds / 60)} min ${seconds % 60} s` : 'Voice note that could not be written down',
+      summary: text ? meaning || `They said: "${text.slice(0, 400)}"` : `${whyUnread(note.voice)}. Listen to it and answer yourself.`,
+      suggestedReply: null,
+    })
+  }
+
   /* ---------------- files Claude cannot open: a person must ---------------- */
   const { images, unreadable } = await loadImages(db, fresh)
   if (unreadable) {
     return handoff({
-      reason: `${unreadable} aaya hai, AI isay khol nahi sakta`,
-      summary: `${who} ne ${unreadable} bheja hai. Khud dekh kar jawab dein.`,
+      reason: `${unreadable} that the AI cannot open`,
+      summary: `${who} sent a ${unreadable.toLowerCase()}. Look at it and answer yourself.`,
       suggestedReply: null,
     })
   }
 
   const { data: faqs } = await db.from('chatbot_faqs').select('question, answer').eq('user_id', userId).eq('is_active', true).order('question')
+  const spoken = openFacts(messages, fresh, onCard(state))
   const introduced = messages.some((m) => m.sender_type !== 'customer' && /asistente virtual/i.test(m.content ?? ''))
   const brief = conversationBrief({
     contact, lead, history, fresh, channel, brand: offer.brand, olderMessages: Math.max(0, (total ?? 0) - HISTORY_LIMIT), now: new Date(),
@@ -182,7 +197,7 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
     const result = await converse({
       system: systemPrompt({ offer, persona: config.ai_persona, faqs: faqs ?? [] }),
       content: [...images, { type: 'text', text: brief }],
-      state, introduced, usage,
+      state, introduced, usage, spoken,
     })
     if (state.optedOut) {
       await db.from('ai_replies').insert({ ...log, ...usage, status: 'discarded', body: null, tools: state.used, duration_ms: Date.now() - started })
@@ -192,8 +207,8 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
     if (!result.ok) {
       return handoff({
         // Why the check refused it stays in the log; a person needs to know what was asked.
-        reason: 'Jawab chahiye', error: result.error,
-        summary: `${who} ne likha: "${fresh.map((m: any) => previewText(m.content ?? '')).filter(Boolean).join(' / ').slice(0, 300)}"`,
+        reason: 'Needs an answer from you', error: result.error,
+        summary: `${who} wrote: "${fresh.map((m: any) => previewText(m.content ?? '')).filter(Boolean).join(' / ').slice(0, 300)}"`,
         suggestedReply: result.text || null,
       }, usage)
     }
@@ -202,7 +217,7 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
     const error = e instanceof Anthropic.APIError ? `Claude ${e.status ?? ''}: ${e.message}`.slice(0, 300) : String(e?.message ?? e).slice(0, 300)
     console.error('[agent] Claude failed', error)
     if (live) {
-      return handoff({ reason: 'Claude API kaam nahi kar raha', error, summary: `${who} ka message aaya hai, AI jawab nahi de saka. Khud jawab dein.`, suggestedReply: null }, usage)
+      return handoff({ reason: noCredit(e) ? 'Claude has no credit left' : 'Claude is not answering', error, summary: `${who} wrote and the AI could not answer. Answer yourself.`, suggestedReply: null }, usage)
     }
     await db.from('ai_replies').insert({ ...log, ...usage, status: 'failed', error, tools: state.used, duration_ms: Date.now() - started })
     await notify(db, userId, 'error', `The AI agent could not write a draft for ${who}: ${error}`, link)
@@ -317,14 +332,15 @@ export async function converse(input: {
   state: ToolState
   introduced: boolean
   usage: Usage
+  /** Figures from a voice note that the answer has to check. */
+  spoken?: string[]
 }): Promise<{ ok: true; text: string } | { ok: false; text: string; error: string }> {
   const { state, usage } = input
-  const client = new Anthropic({ maxRetries: 3, timeout: 60_000 })
   const messages: Anthropic.MessageParam[] = [{ role: 'user', content: input.content }]
   let corrected = false
 
   for (let step = 0; step < MAX_STEPS; step++) {
-    const res = await client.messages.create({
+    const res = await callClaude(state.userId, { maxRetries: 3, timeout: 60_000 }, {
       model: agentModel(),
       max_tokens: 8000,
       output_config: { effort: 'medium' },
@@ -354,7 +370,7 @@ export async function converse(input: {
     if (res.stop_reason !== 'end_turn') return { ok: false, text: '', error: `Claude stopped with ${res.stop_reason}` }
 
     const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim()
-    const problems = checkReply({ text, segment: state.lead?.segment ?? null, toolAmounts: state.amounts, introduced: input.introduced, offer: state.offer })
+    const problems = checkReply({ text, segment: state.lead?.segment ?? null, toolAmounts: state.amounts, introduced: input.introduced, offer: state.offer, spoken: input.spoken })
     if (!problems.length) return { ok: true, text }
     if (corrected || !res.content.length) return { ok: false, text, error: problems.join('; ') }
 
@@ -368,9 +384,8 @@ export async function converse(input: {
 }
 
 async function loadImages(db: any, fresh: Row[]): Promise<{ images: Anthropic.ImageBlockParam[]; unreadable: string | null }> {
-  const other: Record<string, string> = { audio: 'Voice note', video: 'Video', document: 'Document' }
-  // A voice note we have as text is as good as a written message.
-  const bad = fresh.find((m) => other[m.content_type] && !(m.content_type === 'audio' && m.voice?.text))
+  const other: Record<string, string> = { video: 'Video', document: 'Document' }
+  const bad = fresh.find((m) => other[m.content_type])
   if (bad) return { images: [], unreadable: other[bad.content_type] }
 
   const images: Anthropic.ImageBlockParam[] = []

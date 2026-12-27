@@ -336,6 +336,13 @@ export const IconWhatsApp = ({ size = 20, ...rest }: P) => (
   </svg>
 )
 
+export const IconBlock = ({ size = 20, ...rest }: P) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} {...rest}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M5.7 5.7l12.6 12.6" strokeLinecap="round" />
+  </svg>
+)
+
 export const IconShopify = ({ size = 20, ...rest }: P) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" {...rest}>
     <path d="M15.3 4.2c-.1 0-.3.1-.5.1l-.4-1c-.4-.8-1-1.2-1.7-1.2h-.2C12 1.5 11.4 1.2 10.7 1.2c-1.9 0-2.9 2.4-3.2 3.6l-1.4.4c-.4.1-.5.2-.5.6L4 20.6l10.1 1.9V4.1c-.1 0-.1.1-.2.1zM12 3.6l-1.6.5c.2-.9.6-1.8 1.3-2 .2.3.3.9.3 1.5zm-1.3-2c.2 0 .3 0 .4.1-.7.4-1.4 1.4-1.7 3l-1.3.4c.4-1.2 1.2-3.5 2.6-3.5zm3 1.9-.2.1c0-.6-.1-1.2-.3-1.6.4.1.7.7.9 1.5h-.4zM15.6 22.5l4.4-1.1L18 5.3c0-.2-.1-.3-.3-.3h-1.4c-.1 0-.4.1-.7.3v17.2z" />

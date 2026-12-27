@@ -1,6 +1,8 @@
+import { after } from 'next/server'
 import { withAuth, jsonBody, notFound } from '@/lib/api'
 import { removeFilesOf } from '@/lib/whatsapp/media'
-import { leadForContact } from '@/lib/b2b/leads'
+import { contactToShopify, leadForContact } from '@/lib/b2b/leads'
+import { createServiceClient } from '@/lib/supabase/server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -84,7 +86,7 @@ export async function GET(_request: Request, { params }: Params) {
 
 const EDITABLE = [
   'name', 'email', 'company', 'locale', 'country', 'city', 'postcode',
-  'opt_in_status', 'accepts_marketing', 'is_blocked',
+  'opt_in_status', 'accepts_marketing',
 ]
 
 export async function PATCH(request: Request, { params }: Params) {
@@ -118,6 +120,7 @@ export async function PATCH(request: Request, { params }: Params) {
       .single()
 
     if (error) throw new Error(error.message)
+    if ('name' in patch || 'email' in patch) after(() => contactToShopify(createServiceClient(), userId, id))
     return { contact: data }
   })
 }

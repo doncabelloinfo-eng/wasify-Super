@@ -1601,6 +1601,12 @@ alter table public.consent_events add column if not exists ip text;
 -- the row BY HAND when they choose to.
 alter table public.suppression_list add column if not exists re_opted_in_at timestamptz;
 
+-- Blocked numbers (src/lib/block.ts): since when, how often they still wrote,
+-- and whether Meta stops them too. reason 'blocked': on this list for nothing else.
+alter table public.suppression_list add column if not exists blocked_at      timestamptz;
+alter table public.suppression_list add column if not exists blocked_count   integer not null default 0;
+alter table public.suppression_list add column if not exists blocked_by_meta boolean not null default false;
+
 -- Retry queue for the popup -> Shopify customer push. The push runs inline
 -- at subscribe time; a failure (missing scope, pending Protected Customer
 -- Data approval, network) lands here and the 15-minute tick retries it.
@@ -1848,6 +1854,12 @@ alter table public.b2b_config add column if not exists company_request_enabled b
 
 alter table public.b2b_leads  add column if not exists account_active_at timestamptz;
 
+-- The rest of the address, which entry of the Shopify address book is ours, and
+-- whether an account may order without anybody approving it first.
+alter table public.b2b_leads  add column if not exists city               text;
+alter table public.b2b_leads  add column if not exists shopify_address_id text;
+alter table public.b2b_config add column if not exists account_auto_open  boolean not null default false;
+
 -- The one Meta form leads are taken from, and what each of its checkboxes
 -- means. A tick for calls is stored apart: it never follows from the other.
 alter table public.b2b_config add column if not exists lead_form_id    text;
@@ -1860,6 +1872,55 @@ alter table public.flow_runs         add column if not exists lead_id uuid refer
 alter table public.flow_runs         add column if not exists run_key text;
 -- Which step of which run a queued message belongs to: {flow_id, run_id, node}.
 alter table public.b2b_jobs          add column if not exists payload jsonb not null default '{}'::jsonb;
+-- Voice notes: what is left to spend on writing them down, and which alert was given.
+alter table public.b2b_config add column if not exists voice_report jsonb;
+alter table public.b2b_config add column if not exists voice_level  integer not null default 0;  -- 0 fine, 1 little left, 2 used up
+-- The Claude credit that comes every month, the day it comes, and which alert was given.
+alter table public.b2b_config add column if not exists ai_credit       numeric(10,2) not null default 200;
+alter table public.b2b_config add column if not exists ai_credit_day   integer not null default 1 check (ai_credit_day between 1 and 31);
+alter table public.b2b_config add column if not exists ai_credit_level integer not null default 0;  -- 0 fine, 1 little left, 2 used up
+alter table public.b2b_config add column if not exists ai_credit_cycle date;                        -- the month that alert was for
+
+-- What Claude cost, one line per day and model. Written by the server only.
+create table if not exists public.ai_spend (
+  user_id            uuid not null references auth.users(id) on delete cascade,
+  day                date not null,
+  model              text not null,
+  calls              integer not null default 0,
+  unpriced           integer not null default 0,            -- calls to a model without a known price
+  input_tokens       bigint not null default 0,
+  cache_write_tokens bigint not null default 0,
+  cache_read_tokens  bigint not null default 0,
+  output_tokens      bigint not null default 0,
+  cost               numeric(14,6) not null default 0,      -- dollars
+  primary key (user_id, day, model)
+);
+alter table public.ai_spend enable row level security;
+drop policy if exists owner_reads on public.ai_spend;
+create policy owner_reads on public.ai_spend for select to authenticated using (auth.uid() = user_id);
+
+-- Adds one call and returns what was spent since p_from. Two calls at the same
+-- moment are both counted.
+create or replace function public.add_ai_spend(
+  p_user uuid, p_day date, p_model text, p_input bigint, p_cache_write bigint, p_cache_read bigint, p_output bigint,
+  p_cost numeric, p_unpriced integer, p_from date
+) returns numeric
+language plpgsql
+set search_path = ''
+as $$
+begin
+  insert into public.ai_spend as s (user_id, day, model, calls, unpriced, input_tokens, cache_write_tokens, cache_read_tokens, output_tokens, cost)
+  values (p_user, p_day, p_model, 1, p_unpriced, p_input, p_cache_write, p_cache_read, p_output, p_cost)
+  on conflict (user_id, day, model) do update set
+    calls = s.calls + 1, unpriced = s.unpriced + excluded.unpriced,
+    input_tokens = s.input_tokens + excluded.input_tokens, cache_write_tokens = s.cache_write_tokens + excluded.cache_write_tokens,
+    cache_read_tokens = s.cache_read_tokens + excluded.cache_read_tokens, output_tokens = s.output_tokens + excluded.output_tokens,
+    cost = s.cost + excluded.cost;
+  return (select coalesce(sum(a.cost), 0) from public.ai_spend a where a.user_id = p_user and a.day >= p_from);
+end $$;
+revoke all on function public.add_ai_spend(uuid, date, text, bigint, bigint, bigint, bigint, numeric, integer, date) from public, anon, authenticated;
+grant execute on function public.add_ai_spend(uuid, date, text, bigint, bigint, bigint, bigint, numeric, integer, date) to service_role;
+
 -- What the business offers (src/lib/b2b/offer.ts). Empty: the starting values.
 alter table public.b2b_config        add column if not exists offer   jsonb not null default '{}'::jsonb;
 -- What {{1}}, {{2}}… stand for, in order: ["first_name","business_name"]

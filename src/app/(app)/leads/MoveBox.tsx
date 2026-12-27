@@ -50,7 +50,7 @@ export function MoveBox({ leadId, to, data: given, onClose, onMoved }: {
   const rule = data ? kitRule(data.offer, lead.segment) : null
   const blocked = !needsKit || !lead ? '' : rule === 'none' ? 'This type of business gets no free kit. You can change that in Settings, Offer.' : rule === 'with_first_order' ? 'This type of business gets the kit inside its first order, never as a parcel of its own.' : !lead.verified_at ? 'Verify the business first. A kit never goes out before that.' : ''
 
-  const silentAnyway = lead?.is_test ? 'This is a test lead: nobody is messaged.' : contact?.opt_in_status === 'opted_out' ? 'They said STOP, so nothing is sent.'
+  const silentAnyway = lead?.is_test ? 'This is a test lead: nobody is messaged.' : contact?.is_blocked ? 'Their number is blocked, so nothing is sent.' : contact?.opt_in_status === 'opted_out' ? 'They said STOP, so nothing is sent.'
     : lead?.source === 'meta_form' && !lead.consent ? 'The form gave no permission for WhatsApp and email. Nothing is sent unless they write to you first.' : ''
   const messages = lead && !silentAnyway && data.facts ? messagesAt(to, data, needsKit ? link ?? '' : lead.tracking_url) : []
   const goesOut = messages.some((m) => m.live && !m.minutes)

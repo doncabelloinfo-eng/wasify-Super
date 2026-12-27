@@ -106,7 +106,6 @@ async function afterMove(db: any, userId: string, lead: any, to: StageKey, opts:
   if (config.capi_enabled && lead.meta_lead_id && !lead.is_test) await enqueueJob(db, lead, `CAPI:${to}`)
   if (CLOSED_STAGES.includes(to)) return stopLead(db, lead.id, 'lead closed', opts.run)
 
-  if (to === 'verificado' && config.shopify_sync_enabled) await enqueueJob(db, lead, 'SHOPIFY_CUSTOMER')
   // They have the kit and asked for an account: what is missing is our own yes.
   if (to === 'kit_recibido' && kitRule(offerOf(config), lead.segment) !== 'none' && lead.shopify_company_id && !lead.account_active_at) {
     await notify(db, userId, 'warning', `${lead.business_name || 'A B2B lead'} has the kit. Approve their company in Shopify and they get the first-order offer.`, `/leads?id=${lead.id}`)

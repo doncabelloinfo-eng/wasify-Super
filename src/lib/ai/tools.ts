@@ -5,8 +5,10 @@ import { optOutContact } from '@/lib/engines/recovery'
 import type { Segment } from '@/lib/b2b/facts'
 import { DEFAULT_OFFER, kitRule, type Offer } from '@/lib/b2b/offer'
 import { spanishPostalCode } from '@/lib/b2b/form'
-import { ensureLeadForContact, refreshZone, requestCompany, setSegment } from '@/lib/b2b/leads'
+import { ensureLeadForContact, refreshZone, setSegment, toShopify } from '@/lib/b2b/leads'
 import { checkZone } from '@/lib/b2b/shopify'
+import type { HistoryMessage } from './prompt'
+import { unconfirmed } from './spoken'
 
 /** The only things the agent can do. Nothing here can approve, sell or pay. */
 
@@ -27,7 +29,8 @@ export const toolsFor = (teamLanguage: string): Anthropic.Tool[] => [
         segment: { type: 'string', enum: ['SAL', 'TIE', 'DIS'], description: 'SAL salón o barbería; TIE tienda; DIS distribuidor. Sin local o sin negocio: no lo rellenes' },
         business_name: text('Nombre del negocio'),
         postal_code: text('Código postal español, 5 cifras'),
-        address: text('Dirección de envío completa'),
+        address: text('Dirección de envío: calle, número y piso o local'),
+        city: text('Población de la dirección de envío'),
         link: text('Instagram, web o ficha de Google Maps del negocio'),
         provinces: text('Distribuidores: provincias donde trabaja'),
         sales_points: text('Distribuidores: cuántos puntos de venta atiende'),
@@ -107,6 +110,8 @@ export type ToolState = {
   channel?: 'whatsapp' | 'email'
   used: string[]
   offer?: Offer
+  /** The whole chat in order, to tell what was only said in a voice note. */
+  messages?: HistoryMessage[]
 }
 
 /** A consumer asking about a parcel never becomes a B2B lead; a business does. */
@@ -127,7 +132,7 @@ export async function runTool(state: ToolState, name: string, raw: unknown): Pro
     case 'request_verification': return requestVerification(state, input)
     case 'handoff_to_human':
       state.handoff = {
-        reason: str(input.reason, 120) ?? 'agent ko insaan chahiye',
+        reason: str(input.reason, 120) ?? 'Needs an answer from you',
         summary: str(input.summary, 800) ?? '',
         suggestedReply: str(input.suggested_reply, 900) ?? '',
       }
@@ -160,7 +165,7 @@ async function updateContact(state: ToolState, input: Record<string, unknown>) {
   }
 
   const leadPatch: Record<string, unknown> = {}
-  for (const key of ['business_name', 'address', 'link', 'provinces', 'sales_points', 'tax_id']) {
+  for (const key of ['business_name', 'address', 'city', 'link', 'provinces', 'sales_points', 'tax_id']) {
     if (str(input[key])) leadPatch[key] = str(input[key])
   }
   if (str(input.postal_code)) {
@@ -175,6 +180,14 @@ async function updateContact(state: ToolState, input: Record<string, unknown>) {
     if (items.length && kitRule(offer, segment ?? state.lead?.segment) === 'none') rejected.push('kit_products: este tipo de negocio no recibe kit')
     else if (items.length > offer.kitItems) rejected.push(`kit_products: el kit lleva ${offer.kitItems} productos como máximo`)
     else if (items.length) leadPatch.kit_products = items
+  }
+
+  // Heard, not read: saved only once the contact has confirmed it.
+  const confirm = ['address', 'city', 'postal_code', 'tax_id', 'sales_points'].filter((key) => leadPatch[key] && leadPatch[key] !== state.lead?.[key]
+    && unconfirmed(String(leadPatch[key]), state.messages ?? [], onCard(state)))
+  for (const key of confirm) {
+    rejected.push(`${key}: lo ha dicho en una nota de voz. Repite "${leadPatch[key]}" en tu respuesta y pregunta si es correcto; guárdalo cuando lo confirme`)
+    delete leadPatch[key]
   }
 
   const lead = segment || Object.keys(leadPatch).length ? await leadOf(state) : state.lead
@@ -200,12 +213,15 @@ async function updateContact(state: ToolState, input: Record<string, unknown>) {
     saved.push('segment')
   }
   if (leadPatch.postal_code) await refreshZone(db, lead)
-  // Name and email are now both here: the account request can go to Shopify.
-  if (lead && contact.email && (contactPatch.email || leadPatch.business_name)) await requestCompany(db, lead)
+  // A new or corrected detail belongs in Shopify too. The summary of the chat does not change there each time.
+  if (lead && (contactPatch.name || contactPatch.email || segment || Object.keys(leadPatch).length)) await toShopify(db, lead)
 
   saved.push(...Object.keys(contactPatch).filter((k) => k !== 'chat_summary_at'), ...Object.keys(leadPatch))
   return { saved: [...new Set(saved)], ...(rejected.length ? { rejected } : {}) }
 }
+
+/** What the card already says, so it needs no second confirmation. */
+export const onCard = ({ lead }: Pick<ToolState, 'lead'>): Array<string | null> => (lead ? [lead.address, lead.city, lead.postal_code, lead.tax_id, lead.sales_points] : [])
 
 async function postalCode(state: ToolState, input: Record<string, unknown>) {
   const cp = spanishPostalCode(str(input.postal_code))

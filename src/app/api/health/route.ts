@@ -38,6 +38,10 @@ const MIGRATION_PROBES: Array<{ table: string; columns: string }> = [
   { table: 'ai_replies', columns: 'status, sent_body' },
   { table: 'conversations', columns: 'ai_paused, ai_lock_until' },
   { table: 'messages', columns: 'channel, received_at' },
+  { table: 'b2b_config', columns: 'voice_report, voice_level, ai_credit, account_auto_open' },
+  { table: 'ai_spend', columns: 'cost, unpriced' },
+  { table: 'suppression_list', columns: 'blocked_at, blocked_count, blocked_by_meta' },
+  { table: 'b2b_leads', columns: 'city, shopify_address_id' },
   { table: 'chatbot_config', columns: 'ai_mode, ai_enabled_at' },
   { table: 'shopify_config', columns: 'client_id, pending_client_id, refresh_token_expires_at' },
   { table: 'whatsapp_config', columns: 'app_secret, meta_token, meta_token_expires_at' },
@@ -74,7 +78,10 @@ export async function GET(request: Request) {
   if (env.VERCEL_ENV === 'preview' && new URL(request.url).searchParams.get('ai') === '1') {
     const { agentConfigured, agentModel } = await import('@/lib/ai/agent')
     const { testClaude } = await import('@/lib/ai/selftest')
-    return NextResponse.json({ key: agentConfigured(), model: agentModel(), results: agentConfigured() ? await testClaude() : [] })
+    // Nobody is signed in here, so the cost goes to the account that runs the desk.
+    const { createServiceClient } = await import('@/lib/supabase/server')
+    const { data: desk } = await createServiceClient().from('b2b_config').select('user_id').order('created_at').limit(1).maybeSingle()
+    return NextResponse.json({ key: agentConfigured(), model: agentModel(), results: agentConfigured() ? await testClaude(desk?.user_id ?? '') : [] })
   }
 
   const site = siteUrlStatus()

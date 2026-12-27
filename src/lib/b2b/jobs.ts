@@ -12,7 +12,7 @@ import { offerOf } from './offer'
 import { getB2bConfig } from './config'
 import { nextFollowupSlot } from './hours'
 import { sendStageEvent } from './capi'
-import { requestLeadCompany, syncLeadCustomer } from './shopify'
+import { syncLead } from './shopify'
 
 /**
  * Work that belongs to a lead and happens later, or may need a second try.
@@ -56,6 +56,15 @@ export async function enqueueJob(
     .select('id')
   if (error) throw new Error(`job ${kind}: ${error.message}`)
   return data?.[0]?.id ?? null
+}
+
+/** Work that has to be done again whenever something changed, unlike a message. */
+export async function repeatJob(db: any, lead: any, kind: string) {
+  if (await enqueueJob(db, lead, kind)) return
+  // Also when it is running this moment: that run may have read the old details.
+  const { error } = await db.from('b2b_jobs').update({ status: 'pending', attempts: 0, run_after: new Date().toISOString(), last_error: null })
+    .eq('lead_id', lead.id).eq('kind', kind)
+  if (error) throw new Error(`job ${kind}: ${error.message}`)
 }
 
 /** Nothing at all may happen for this lead any more, not even in Shopify or at Meta. */
@@ -154,7 +163,9 @@ export async function runJob(db: any, job: any): Promise<JobOutcome | null> {
                 run_after: new Date(Date.now() + HOUR * 0.25 * 2 ** (attempts - 1)).toISOString(),
               }
             : { status: 'failed', last_error: outcome.error }
-  await db.from('b2b_jobs').update(patch).eq('id', job.id)
+  // Work that was asked for again while it ran stays pending.
+  const saving = db.from('b2b_jobs').update(patch).eq('id', job.id)
+  await (isMessageKind(job.kind) ? saving : saving.eq('status', 'running'))
 
   if (lead && isMessageKind(job.kind) && !byEmail) await afterMessage(db, lead, job, outcome)
 
@@ -176,8 +187,7 @@ export async function runJob(db: any, job: any): Promise<JobOutcome | null> {
 
 const label = ({ kind, payload }: { kind: string; payload?: any }) =>
   kind.startsWith('CAPI:') ? 'Meta lead-quality event'
-    : kind === 'SHOPIFY_CUSTOMER' ? 'Shopify customer'
-    : kind === 'SHOPIFY_REQUEST' ? 'Shopify company request'
+    : kind.startsWith('SHOPIFY') ? 'Shopify customer and company'
     : `${isEmailKind(kind) ? 'Email' : 'Message'} “${payload?.title || kindLabel(kind)}”`
 
 /**
@@ -244,9 +254,8 @@ export async function onWhatsAppUndelivered(
 async function perform(db: any, lead: any, job: any): Promise<JobOutcome> {
   const kind: string = job.kind
   if (kind.startsWith('CAPI:')) return sendStageEvent(db, lead, kind.slice(5) as StageKey)
-  if (kind === 'SHOPIFY_CUSTOMER') return syncLeadCustomer(db, lead)
-  if (kind === 'SHOPIFY_REQUEST') {
-    const res = await requestLeadCompany(db, lead)
+  if (kind.startsWith('SHOPIFY')) {
+    const res = await syncLead(db, lead)
     return res.ok ? { result: 'done' } : { result: res.final ? 'fail' : 'retry', error: res.error }
   }
   return sendLeadMessage(db, lead, job)

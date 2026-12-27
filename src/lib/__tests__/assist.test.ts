@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { newNumbers } from '@/lib/ai/assist'
 import { transcriptLine } from '@/lib/ai/prompt'
-import { audioEnding, wordsOf } from '@/lib/ai/voice'
+import { creditLevel, forPerson, isAudio } from '@/lib/ai/voice'
 import { alertPayload, validDevice } from '@/lib/push'
 import { countUnread } from '@/lib/window'
 
@@ -24,17 +24,15 @@ describe('newNumbers: figures nobody gave', () => {
 
 describe('voice notes', () => {
   it('knows what WhatsApp and phones record', () => {
-    expect(audioEnding('audio/ogg; codecs=opus')).toBe('ogg')
-    expect(audioEnding('audio/webm;codecs=opus')).toBe('webm')
-    expect(audioEnding('audio/mp4')).toBe('m4a')
-    expect(audioEnding('text/html')).toBeNull()
-    expect(audioEnding(null)).toBeNull()
+    for (const mime of ['audio/ogg; codecs=opus', 'audio/webm;codecs=opus', 'video/webm', 'audio/mp4', 'audio/amr']) expect(isAudio(mime)).toBe(true)
+    for (const mime of ['text/html', 'video/mp4', null]) expect(isAudio(mime)).toBe(false)
   })
-  it('drops what Whisper makes up for silence', () => {
-    const quiet = { text: ' Subtítulos por Amara.org', no_speech_prob: 0.9, avg_logprob: -1.4 }
-    expect(wordsOf({ text: 'x', segments: [quiet] })).toBe('')
-    expect(wordsOf({ text: 'x', segments: [{ text: ' Hola', no_speech_prob: 0.1, avg_logprob: -0.2 }, quiet] })).toBe('Hola')
-    expect(wordsOf({ text: ' Hola ' })).toBe('Hola')
+  it('sends to a person what has no words or is long', () => {
+    expect([null, { error: 'x' }, { text: 'hola', long: true }].map(forPerson)).toEqual([true, true, true])
+    expect(forPerson({ text: 'hola', seconds: 9 })).toBe(false)
+  })
+  it('knows when little credit is left, and never guesses', () => {
+    expect([null, 200, 10, 9.99, 0, -1].map(creditLevel)).toEqual([0, 0, 0, 1, 2, 2])
   })
   it('puts the words in the chat Claude reads, marked as a transcript', () => {
     const line = transcriptLine({ id: '1', sender_type: 'customer', content_type: 'audio', content: '', voice: { text: 'quiero 24' }, created_at: '2026-12-26T10:00:00Z' } as any)

@@ -12,6 +12,6 @@ export const maxDuration = 120
 export async function POST() {
   return withAuth(async ({ supabase, userId }) => {
     if (!agentConfigured()) badRequest('Add ANTHROPIC_API_KEY in Vercel and redeploy first')
-    return { results: await testClaude(offerOf(await getB2bConfig(supabase, userId))) }
+    return { results: await testClaude(userId, offerOf(await getB2bConfig(supabase, userId))) }
   })
 }

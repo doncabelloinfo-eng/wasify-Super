@@ -5,8 +5,9 @@ import { saveInboundMedia } from '@/lib/whatsapp/media'
 import { decrypt } from '@/lib/crypto'
 import { maySpeakFor, webhookSigner, type Signer } from '@/lib/meta/app'
 import { sanitizePhone } from '@/lib/phone'
-import { addMeaning, hearStored, type VoiceNote } from '@/lib/ai/voice'
-import { bumpConversation, findOrCreateContact, findOrCreateConversation, logActivity } from '@/lib/contacts'
+import { addMeaning, checkCredit, dropRecording, forPerson, hearStored, whyUnread, type VoiceNote } from '@/lib/ai/voice'
+import { keptOut } from '@/lib/block'
+import { blockedRow, bumpConversation, findOrCreateContact, findOrCreateConversation, logActivity, notify } from '@/lib/contacts'
 import { sendPush } from '@/lib/push'
 import { dispatchInbound } from '@/lib/engines/dispatch'
 import { onContactWrote } from '@/lib/b2b/leads'
@@ -253,6 +254,13 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
     const from = sanitizePhone(m.from)
     if (!from) continue
 
+    // Before anything is read, fetched or paid for.
+    const blocked = await blockedRow(db, userId, from)
+    if (blocked) {
+      after(() => keptOut(db, userId, blocked, from))
+      continue
+    }
+
     const profileName = contacts.find((c: any) => sanitizePhone(c.wa_id) === from)?.profile?.name ?? null
 
     const contact = await findOrCreateContact(db, userId, from, {
@@ -298,6 +306,12 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
       content = m.text?.body ?? ''
     } else if (MEDIA_TYPES.includes(m.type)) {
       contentType = m.type === 'sticker' ? 'sticker' : m.type
+      // Meta delivers twice when it is in doubt. A recording that was already
+      // read and deleted must not come back, nor be paid for again.
+      if (m.type === 'audio') {
+        const { data: known } = await db.from('messages').select('id').eq('user_id', userId).eq('message_id', m.id).maybeSingle()
+        if (known) continue
+      }
       const media = m[m.type] ?? {}
       content = media.caption ?? ''
       mediaMime = media.mime_type ?? null
@@ -314,7 +328,7 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
       }
       inboundMedia = { type: m.type, ref: mediaUrl, mime: mediaMime, filename: mediaFilename }
       // Before the message is saved, so the AI agent already finds the words.
-      if (m.type === 'audio' && mediaUrl) voice = await hearStored(db, mediaUrl, mediaMime)
+      if (m.type === 'audio') voice = await hearStored(db, userId, mediaUrl, mediaMime)
     } else if (m.type === 'location') {
       contentType = 'location'
       const l = m.location ?? {}
@@ -381,7 +395,13 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
 
     // Duplicate wamid = Meta retry. The unique index makes this a clean no-op.
     if (insertError && insertError.code === '23505') continue
-    if (voice?.text && inserted?.id) after(() => addMeaning(db, inserted.id, voice))
+    if (voice?.text && inserted?.id) {
+      after(async () => {
+        await addMeaning(db, userId, inserted.id, voice)
+        if (!forPerson(voice)) await dropRecording(db, inserted.id, mediaUrl)
+        await checkCredit(db, userId)
+      })
+    }
     after(() => sendPush(userId, {
       title: profileName || `+${contact.phone}`,
       body: content || (voice?.text ? `🎤 ${voice.text}` : `Sent a ${contentType === 'audio' ? 'voice message' : contentType}`),
@@ -411,6 +431,16 @@ async function handleMessages(db: any, userId: string, config: any, messages: an
     }
 
     const outcome = await dispatchInbound(ctx)
+
+    // With the agent answering, it hands these over itself. Otherwise say so here.
+    if (contentType === 'audio' && forPerson(voice)) {
+      const { data: chat } = await db.from('conversations').select('ai_paused, assigned_to').eq('id', conversationId).maybeSingle()
+      if (outcome !== 'chatbot' || chat?.ai_paused || chat?.assigned_to) {
+        await notify(db, userId, 'warning', voice?.long
+          ? `${profileName || `+${contact.phone}`} sent a long voice note. Listen to it and answer.`
+          : `Voice note from ${profileName || `+${contact.phone}`} could not be written down: ${mediaError ?? whyUnread(voice)}. Listen to it and answer.`, `/inbox?c=${conversationId}`)
+      }
+    }
 
     // Any answer ends the timed reminders — except "stop", which has already
     // ended everything and must not re-open the lead.

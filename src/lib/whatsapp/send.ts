@@ -1,5 +1,6 @@
 import { GRAPH_BASE, graphFetch, getWhatsAppConfig, type GraphResult } from './graph'
 import { templateShape } from './template-params'
+import { blockedRow } from '@/lib/contacts'
 import { phoneVariants, sanitizePhone } from '@/lib/phone'
 import { createServiceClient } from '@/lib/supabase/server'
 
@@ -118,6 +119,7 @@ export async function sendWhatsApp(userId: string, to: string, payload: SendPayl
 
   const variants = phoneVariants(to)
   if (!variants.length) return { ok: false, error: 'Recipient phone number is empty or invalid' }
+  if (await blockedRow(createServiceClient(), userId, to)) return { ok: false, error: 'This number is blocked. Unblock it first.' }
 
   let last: GraphResult | null = null
 

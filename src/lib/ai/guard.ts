@@ -1,6 +1,7 @@
 import type { Segment } from '@/lib/b2b/facts'
 import { DEFAULT_OFFER, hostOf, type Offer } from '@/lib/b2b/offer'
 import { normalize } from '@/lib/engines/types'
+import { checkingQuestions } from './spoken'
 
 /**
  * The last check before an AI answer can reach a client.
@@ -18,6 +19,8 @@ export type GuardInput = {
   /** Has the contact already been told they are talking to a virtual assistant? */
   introduced: boolean
   offer?: Offer
+  /** Prices, quantities, addresses and tax numbers from a voice note that nobody has confirmed yet. */
+  spoken?: string[]
 }
 
 const MAX_CHARS = 900
@@ -70,8 +73,16 @@ export function checkReply(input: GuardInput): string[] {
     else if (!offered.has(pct)) problems.push(`el ${pct}% no existe en la oferta`)
   }
 
+  // A price they said out loud may be repeated in one place only: the question whether it is right.
+  const spoken = input.spoken ?? []
+  const checking = spoken.length ? checkingQuestions(text, spoken) : []
+  if (spoken.length && !checking.length) problems.push(`en la nota de voz ha dicho "${spoken.join('", "')}" y puede estar mal transcrito; repítelo y pregunta si es correcto`)
+  const heard = spoken.flatMap(amountsIn)
+  const rest = checking.reduce((t, q) => t.replace(q, ' '), text)
+  const amounts = [...amountsIn(rest), ...checking.flatMap(amountsIn).filter((a) => !heard.includes(a))]
+
   const known = [offer.kitMaxValue, offer.freeShippingFrom, 0, ...input.toolAmounts]
-  for (const amount of amountsIn(text)) {
+  for (const amount of amounts) {
     if (!known.some((k) => Math.abs(k - amount) < 0.005)) {
       problems.push(`el importe ${amount} € no viene de search_products ni de la oferta`)
     }

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { avatarColors, contactLabel, formatPhone, initialsOf } from '@/lib/phone'
 import { Button, Pill, money, relTime } from '@/components/ui'
-import { IconChevronLeft } from '@/components/icons'
+import { IconBlock, IconChevronLeft } from '@/components/icons'
 import { BusinessCard } from './BusinessCard'
 import type { Conv } from './types'
 
@@ -12,12 +12,14 @@ export function ContactPanel({
   wide,
   onBack,
   onToast,
+  onBlock,
 }: {
   conversation: Conv
   /** It has the place of the chat, not a column beside it. */
   wide: boolean
   onBack: () => void
   onToast: (t: string, tone?: any) => void
+  onBlock: (on: boolean) => void
 }) {
   const [detail, setDetail] = useState<any>(null)
 
@@ -32,6 +34,7 @@ export function ContactPanel({
   const c = detail?.contact
   const colors = avatarColors(conversation.contacts?.phone || conversation.id)
   const shop = Number(c?.orders_count ?? 0) > 0 || (detail?.orders ?? []).length > 0
+  const blocked = !!conversation.contacts?.is_blocked
   const section = 'mb-1.5 mt-4 text-[12px] font-bold'
 
   return (
@@ -99,6 +102,7 @@ export function ContactPanel({
               Asked to stop
             </span>
           )}
+          {blocked && <Pill tone="red">Blocked</Pill>}
         </div>
       </div>
 
@@ -208,6 +212,12 @@ export function ContactPanel({
           Notes
         </div>
         <NoteComposer contactId={conversation.contact_id} notes={detail?.notes ?? []} onSaved={onToast} />
+
+        {conversation.contacts?.phone && (
+          <Button className="mt-5 w-full" onClick={() => onBlock(!blocked)}>
+            <IconBlock size={15} /> {blocked ? 'Unblock this number' : 'Block this number'}
+          </Button>
+        )}
       </div>
     </div>
   )
