@@ -1,4 +1,4 @@
-import { runFlowForInbound } from './flows'
+import { runFlowForInbound } from '@/lib/workflows/engine'
 import { runAutomationsForInbound } from './automations'
 import { runChatbotForInbound } from './chatbot'
 import { handleCodReply } from './cod'

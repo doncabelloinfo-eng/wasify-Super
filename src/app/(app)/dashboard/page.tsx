@@ -316,10 +316,10 @@ export default function DashboardPage() {
         <Card padding={0}>
           <div className="px-5 pb-1 pt-5">
             <CardTitle
-              title="Top performing flows"
+              title="Workflows"
               right={
                 <Link href="/flows" className="text-[12.5px] font-semibold">
-                  View all flows
+                  View all
                 </Link>
               }
             />
@@ -330,11 +330,11 @@ export default function DashboardPage() {
             </div>
           ) : data.topFlows.length === 0 ? (
             <EmptyState
-              title="No flows yet"
-              body="Flows are automated WhatsApp journeys triggered by chat and Shopify events."
+              title="No workflows yet"
+              body="A workflow writes to new leads, reminds them and follows them up by itself."
               action={
                 <Link href="/flows">
-                  <Button variant="primary">Create your first flow</Button>
+                  <Button variant="primary">Open workflows</Button>
                 </Link>
               }
             />
@@ -342,7 +342,7 @@ export default function DashboardPage() {
             <Table minWidth={520}>
               <thead>
                 <tr>
-                  <Th>Flow</Th>
+                  <Th>Workflow</Th>
                   <Th align="right">Entered</Th>
                   <Th align="right">Completed</Th>
                   <Th align="right">Revenue</Th>

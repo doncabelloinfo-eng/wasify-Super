@@ -1,8 +1,11 @@
-# Wasify — WhatsApp CRM for Shopify merchants
+# Leadnest — B2B leads, WhatsApp and email for Shopify merchants
 
-A rebuild of the Wasify platform on the new design: a real-time WhatsApp inbox,
-COD order confirmation, abandoned-cart recovery, broadcasts, flows and a
-keyword chatbot — all scoped to one merchant per login.
+Leads from a Meta form arrive here, get their messages through workflows you
+draw yourself, and end as a company in Shopify. Around it: a WhatsApp and an
+email inbox, an AI agent that drafts answers, broadcasts, and the older shop
+tools (COD confirmation, cart recovery, keyword chatbot). Everything is scoped
+to one merchant per login. The app was called Wasify before; that name lives on
+in the repository and in some internal keys.
 
 ---
 
@@ -23,7 +26,7 @@ reminder):
 
 | Schedule | URL | What it does |
 |---|---|---|
-| every 15 min | `/api/cron/tick` | COD reminders, cart-recovery sends, automation waits, flow delays, queued broadcasts, snooze wake-ups |
+| every 15 min | `/api/cron/tick` | COD reminders, cart-recovery sends, automation waits, workflow waits, queued broadcasts, snooze wake-ups |
 | hourly | `/api/cron/sync` | Shopify reconciliation — the schedulable twin of "Sync now"; finishes a large history import on its own |
 | daily 03:00 | `/api/cron/daily` | RFM scoring, segment refresh, log pruning, a light backfill |
 
@@ -48,16 +51,61 @@ real options only, or the deployment fails before it builds.
 
 ---
 
+## Workflows
+
+The Workflows screen is a visual builder: what starts it, then steps, waits and
+branches. Nothing about a business is fixed in the code.
+
+- **Three states.** *Draft* does nothing. *Ask me first* runs for every lead,
+  but each message waits in the lead until a person presses Send now. *Live*
+  sends by itself, and is refused until Meta has approved every text in it.
+- **Ready-made.** `src/lib/workflows/defaults.ts` holds a complete lead journey
+  (welcome, reminders, kit, account, first order, reorder) and a chat with
+  buttons. Installing one makes a copy that belongs to the account.
+- **Test workflow** shows what an invented lead would get. Nothing is sent.
+- **Export / Import** carries workflows with their texts to another account or
+  another installation, as one JSON file without contacts, tags or people.
+- **The offer is a setting.** Settings > Offer holds the brand name, who gets a
+  free kit and when, discounts, links and the facts the AI may tell. Conditions
+  ("Free kit is…"), blanks in messages (`{{kit_items}}`) and the AI follow it.
+
+| File | What it does |
+|---|---|
+| `src/lib/workflows/model.ts` | Steps, conditions, preview and checks. No database, no browser: the screen and the engine use the same code |
+| `src/lib/workflows/engine.ts` | Starts, waits, goes on and stops |
+| `src/lib/workflows/store.ts` | Saving, installing, export and import |
+| `src/lib/b2b/jobs.ts` | The queue every message to a lead goes through: permission, sending hours, one of each per lead |
+| `src/lib/b2b/offer.ts` | The offer and its starting values |
+
+### A second installation
+
+One installation per business: its own Supabase project, Vercel project and Meta
+app, so nobody's customers share a database.
+
+1. Follow [SETUP.md](SETUP.md) with new accounts and a new `ENCRYPTION_KEY`.
+   Set `NEXT_PUBLIC_BUSINESS_NAME` to the name shown in the app.
+2. In the first installation press Workflows > Export; in the new one, Import.
+   Everything arrives as Draft, and the texts still have to go to Meta: an
+   approval belongs to one WhatsApp account.
+3. Fill in Settings > Offer. Until then it holds the starting values of
+   `offer.ts`, which describe another business.
+4. Switch each workflow to *Ask me first*, try it with your own number, then Live.
+
+---
+
 ## How the pieces fit
 
 ```
 Meta ──► /api/whatsapp/webhook ─┐
                                 ├─► resolve tenant by phone_number_id
 Shopify ► /api/shopify/webhook ─┘   └─► find-or-create contact + conversation
-                                        └─► flow ─► automations ─► chatbot
+                                        └─► workflow ─► automations ─► chatbot
                                             └─► COD reply ─► opt-out check
 
-cron-job.org ─► /api/cron/tick ──► COD timers, recovery sweep, flow delays,
+Meta form ► /api/meta/webhook ─► lead ─► workflow ─► queue ─► WhatsApp or email
+                                 └─► company request in Shopify
+
+cron-job.org ─► /api/cron/tick ──► COD timers, recovery sweep, workflow waits,
                                    automation waits, broadcast batches
 ```
 
@@ -165,7 +213,10 @@ src/lib/
   contacts.ts                shared find-or-create for contacts + conversations
   whatsapp/                  Graph API client and send helpers
   shopify/                   Admin API, OAuth, webhook registration, backfill
-  engines/                   cod · recovery · flows · automations · chatbot ·
+  workflows/                 the builder's model, engine, texts and store
+  b2b/                       leads, stages, offer, message queue, companies
+  ai/                        the agent that drafts or sends answers
+  engines/                   cod · recovery · automations · chatbot ·
                              broadcasts · segments · discounts
 src/components/              shell, UI primitives, charts, segment builder
 ```
@@ -176,15 +227,12 @@ src/components/              shell, UI primitives, charts, segment builder
 
 Stated plainly so nothing looks finished when it is not:
 
-- **AI agent** — parked at your request. The Chatbot screen's keyword rules and
-  FAQ knowledge base work today with no API key and no per-message cost. The
-  persona, intent classification and confidence-threshold handoff are designed,
-  the columns exist and the UI is visible, but `chatbot_config.ai_enabled`
-  defaults to false and no model is ever called.
 - **Team logins** — agents are assignment labels. They route conversations and
   deals and appear in reports, but they do not have their own seats. Real
   multi-user access needs an org layer and a rewrite of every RLS policy, so it
   is a deliberate next step rather than a half-built one.
+- **Workflows send texts only.** Templates with a picture, a file or a personal
+  button link are refused by the builder.
 - **Multi-store** — one Shopify store and one WhatsApp number per account, as
   agreed. The store switcher in the top bar shows the connected store and says
   so.

@@ -185,17 +185,17 @@ export default function AnalyticsPage() {
             <>
               <Card padding={0} className="mb-5">
                 <div className="px-5 pb-1 pt-5">
-                  <CardTitle title="Revenue per flow" sub="Lifetime totals per automated journey" />
+                  <CardTitle title="Workflows" sub="Totals since each one was made" />
                 </div>
                 {data.flows.length === 0 ? (
                   <div className="px-5 pb-5 text-[12.5px]" style={{ color: 'var(--w-muted)' }}>
-                    No flows yet.
+                    No workflows yet.
                   </div>
                 ) : (
                   <Table minWidth={620}>
                     <thead>
                       <tr>
-                        <Th>Flow</Th>
+                        <Th>Workflow</Th>
                         <Th align="right">Entered</Th>
                         <Th align="right">Completed</Th>
                         <Th align="right">Revenue</Th>

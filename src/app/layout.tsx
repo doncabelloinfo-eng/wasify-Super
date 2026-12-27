@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from 'next'
-import { APP_NAME, iconUrl } from '@/lib/brand'
+import { APP_NAME, BUSINESS_NAME, iconUrl } from '@/lib/brand'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: `${APP_NAME} | Don Cabello B2B`,
-  description: 'WhatsApp and email inbox, B2B leads and dashboard of Don Cabello.',
+  title: `${APP_NAME} | ${BUSINESS_NAME} B2B`,
+  description: `WhatsApp and email inbox, B2B leads and dashboard of ${BUSINESS_NAME}.`,
   icons: { icon: iconUrl('favicon.svg'), apple: iconUrl('apple-touch-icon.png') },
   manifest: '/manifest.webmanifest',
   appleWebApp: {

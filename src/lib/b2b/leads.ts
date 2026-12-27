@@ -5,7 +5,8 @@ import { getB2bConfig, secretOf, type B2bConfig } from './config'
 import { SEGMENT_LABEL, type Segment } from './facts'
 import { parseMetaLead, type MetaLead } from './form'
 import { alertOwner } from './handoff'
-import { cancelJobs, canEmailLead, enqueueJob, runDueJobs } from './jobs'
+import { contactReplied, leadCorrected, leadNews, stopLead } from '@/lib/workflows/engine'
+import { canEmailLead, enqueueJob, runDueJobs } from './jobs'
 import { checkZone } from './shopify'
 import { ensureB2bPipeline, moveLead } from './stages'
 
@@ -52,18 +53,21 @@ export async function setSegment(db: any, lead: any, segment: Segment) {
   }
   await db.from('b2b_leads').update({ segment }).eq('id', lead.id)
   lead.segment = segment
+  await leadCorrected(db, lead)
 }
 
 /** The map place, for salons and shops only. Distributors are never listed. */
 export async function refreshZone(db: any, lead: any) {
   if (lead.segment === 'DIS' || !lead.postal_code) return lead.zone_status
   const zone = await checkZone(lead.user_id, lead.postal_code)
-  if (zone !== lead.zone_status) {
+  const changed = zone !== lead.zone_status
+  if (changed) {
     await db.from('b2b_leads').update({ zone_status: zone }).eq('id', lead.id)
     lead.zone_status = zone
   }
   if (lead.contact_id && zone === 'taken') await addTag(db, lead.user_id, lead.contact_id, 'area-taken')
   if (lead.contact_id && zone === 'free') await removeTag(db, lead.user_id, lead.contact_id, 'area-taken')
+  if (changed) await leadCorrected(db, lead)
   return zone
 }
 
@@ -201,16 +205,17 @@ async function startLead(db: any, config: B2bConfig, lead: any, p: ReturnType<ty
   // The first message goes before the alert, so an alert that is slow or
   // fails cannot eat into the one minute.
   const { data: saved } = lead.contact_id ? await db.from('contacts').select('phone, email').eq('id', lead.contact_id).maybeSingle() : { data: null }
-  const first = lead.segment === 'DIS' ? 'W1' : 'M1'
   let note = ''
   if (!lead.consent) note = 'The permission for WhatsApp and email was not found in the form, so nothing was sent.'
   else if (!saved?.phone && !(await canEmailLead(db, lead, saved?.email))) {
     note = saved?.email ? 'No valid phone number. Contact them by email.' : 'No valid phone number and no email.'
   } else if (saved?.phone && (await isSuppressed(db, userId, saved.phone))) note = 'This number said STOP before, so nothing was sent.'
   else {
-    await enqueueJob(db, lead, saved?.phone ? first : `E:${first}`, { held: !config.first_message_enabled })
-    if (!config.first_message_enabled) note = 'The first message is switched off, so nothing was sent.'
-    else if (!saved?.phone) note = 'No valid phone number, so the first message went by email.'
+    const started = await leadNews(db, lead, { type: 'lead_created' })
+    const { data: waiting } = await db.from('b2b_jobs').select('id').eq('lead_id', lead.id).eq('status', 'held').limit(1)
+    if (!started) note = 'No workflow is on for new leads, so nothing was sent.'
+    else if (waiting?.length) note = 'The first message waits for you: open the lead and press Send now.'
+    else if (!saved?.phone) note = 'No valid phone number, so the messages go by email.'
   }
   await runDueJobs(db, { leadId: lead.id })
   // After the message on purpose: Shopify may be slow, the lead is waiting.
@@ -314,18 +319,18 @@ export async function ensureLeadForContact(
   return data
 }
 
-/** Any message from the contact ends the reminders and re-opens a quiet lead. */
+/** Any message from the contact is news for the workflows, and re-opens a quiet lead. */
 export async function onContactWrote(db: any, userId: string, contactId: string) {
   const lead = await leadForContact(db, userId, contactId)
   if (!lead) return
-  await cancelJobs(db, lead.id, 'they replied', { nudgesOnly: true })
+  await contactReplied(db, lead)
   if (lead.stage === 'sin_respuesta') await moveLead(db, userId, lead, 'contactado')
 }
 
 /** STOP: nothing queued for this person may still go out. */
 export async function onContactOptedOut(db: any, userId: string, contactId: string) {
   const { data } = await db.from('b2b_leads').select('id').eq('user_id', userId).eq('contact_id', contactId)
-  for (const l of data ?? []) await cancelJobs(db, l.id, 'asked not to be contacted', { messagesOnly: true })
+  for (const l of data ?? []) await stopLead(db, l.id, 'asked not to be contacted')
   await db.from('ai_replies').update({ status: 'discarded', decided_at: new Date().toISOString() })
     .eq('user_id', userId).eq('contact_id', contactId).eq('status', 'draft')
 }

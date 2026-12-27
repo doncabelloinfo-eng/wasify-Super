@@ -61,7 +61,8 @@ export async function POST() {
             language: tpl.language,
             category: (tpl.category ?? 'MARKETING').toUpperCase(),
             status: (tpl.status ?? 'PENDING').toUpperCase(),
-            rejected_reason: tpl.rejected_reason ?? null,
+            // Meta says "NONE" for a template it approved.
+            rejected_reason: tpl.rejected_reason === 'NONE' ? null : tpl.rejected_reason ?? null,
             quality_score: tpl.quality_score?.score ?? null,
             meta_template_id: tpl.id,
             components: tpl.components ?? null,

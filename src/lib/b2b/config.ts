@@ -31,6 +31,8 @@ export type B2bConfig = {
   email_api_key: string | null
   email_webhook_secret: string | null
   company_request_enabled: boolean
+  /** Only what was changed in Settings > Offer. Read it with offerOf(config). */
+  offer: unknown
   [key: string]: any
 }
 
@@ -41,7 +43,7 @@ const OFF = {
   shopify_sync_enabled: false, capi_enabled: false, alert_phone: null, price_list_id: null,
   last_polled_at: null, retention_mode: 'report' as const, retention_days: 90, storage_level: 0,
   email_enabled: false, email_fallback_enabled: false, email_from_name: null, email_address: null,
-  email_api_key: null, email_webhook_secret: null, company_request_enabled: false,
+  email_api_key: null, email_webhook_secret: null, company_request_enabled: false, offer: {},
 }
 
 export async function getB2bConfig(db: any, userId: string): Promise<B2bConfig> {

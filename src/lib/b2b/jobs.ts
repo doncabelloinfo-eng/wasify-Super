@@ -3,7 +3,12 @@ import { canSendFreeText } from '@/lib/window'
 import { sendTemplate, sendWhatsApp } from '@/lib/whatsapp/send'
 import { emailSettings, emailSuppression, sendEmail } from '@/lib/email/store'
 import { cleanEmail } from '@/lib/email/text'
-import { baseKind, emailBody, isEmailKind, messageFor, messageVars, renderMessage, MESSAGES, type StageKey } from './facts'
+import { closesAs } from '@/lib/workflows/model'
+import { library, nodeOfJob, templateNames, wordsOf } from '@/lib/workflows/message'
+import { CHANGED, loadFlow, messageDone, runIsOver, stillFits, stopLead, templateBody } from '@/lib/workflows/engine'
+import { valuesFor } from '@/lib/workflows/vars'
+import { baseKind, emailBody, isEmailKind, kindLabel, type StageKey } from './facts'
+import { offerOf } from './offer'
 import { getB2bConfig } from './config'
 import { nextFollowupSlot } from './hours'
 import { sendStageEvent } from './capi'
@@ -18,13 +23,14 @@ import { requestLeadCompany, syncLeadCustomer } from './shopify'
  *
  * WhatsApp goes first. When it cannot deliver, the same words go by email as
  * a job of their own ("E:M1"), so both show in the lead and in the inbox.
+ *
+ * The workflows decide which message comes when, and put it here. A message
+ * carries the step it belongs to in `payload`, and its text is read from
+ * there at the moment it goes out.
  */
 
-const both = (kinds: string[]) => [...kinds, ...kinds.map((k) => `E:${k}`)]
-export const NUDGES = both(Object.entries(MESSAGES).filter(([, m]) => m.nudge).map(([k]) => k))
 /** Anything that is not work for Meta's dataset or for Shopify is a message. */
 export const isMessageKind = (kind: string) => !/^(CAPI:|SHOPIFY)/.test(kind)
-const FIRST = ['M1', 'W1']
 const MAX_ATTEMPTS = 6
 const HOUR = 3_600_000
 
@@ -32,7 +38,7 @@ export async function enqueueJob(
   db: any,
   lead: any,
   kind: string,
-  opts: { runAfter?: Date; held?: boolean } = {}
+  opts: { runAfter?: Date; held?: boolean; payload?: Record<string, unknown> } = {}
 ): Promise<string | null> {
   const { data, error } = await db
     .from('b2b_jobs')
@@ -43,6 +49,7 @@ export async function enqueueJob(
         kind,
         status: opts.held ? 'held' : 'pending',
         run_after: (opts.runAfter ?? new Date()).toISOString(),
+        ...(opts.payload ? { payload: opts.payload } : {}),
       },
       { onConflict: 'lead_id,kind', ignoreDuplicates: true }
     )
@@ -51,43 +58,31 @@ export async function enqueueJob(
   return data?.[0]?.id ?? null
 }
 
-export async function cancelJobs(
-  db: any,
-  leadId: string,
-  reason: string,
-  only: { nudgesOnly?: boolean; messagesOnly?: boolean; kinds?: string[] } = {}
-) {
-  const kinds = only.kinds ? both(only.kinds) : only.nudgesOnly ? NUDGES : null
-  let query = db
-    .from('b2b_jobs')
-    .update({ status: 'cancelled', last_error: reason })
-    .eq('lead_id', leadId)
-    .in('status', ['held', 'pending'])
-  if (kinds) query = query.in('kind', kinds)
-  else if (only.messagesOnly) query = query.not('kind', 'like', 'CAPI:%').not('kind', 'like', 'SHOPIFY%')
-  await query
-}
-
-/** Every order starts the reorder clock again; the previous one stops here. */
-export async function cancelReorder(db: any, leadId: string, reason: string) {
-  await db.from('b2b_jobs').update({ status: 'cancelled', last_error: reason })
-    .eq('lead_id', leadId).in('status', ['held', 'pending']).like('kind', '%M10:%')
+/** Nothing at all may happen for this lead any more, not even in Shopify or at Meta. */
+export async function cancelJobs(db: any, leadId: string, reason: string) {
+  await stopLead(db, leadId, reason)
+  await db.from('b2b_jobs').update({ status: 'cancelled', last_error: reason }).eq('lead_id', leadId).in('status', ['held', 'pending'])
 }
 
 /** This address is no longer an option. WhatsApp messages are not affected. */
 export async function cancelEmailJobs(db: any, userId: string, contactId: string, reason: string) {
   const { data } = await db.from('b2b_leads').select('id').eq('user_id', userId).eq('contact_id', contactId)
   if (!data?.length) return
-  await db.from('b2b_jobs').update({ status: 'cancelled', last_error: reason })
-    .in('lead_id', data.map((l: any) => l.id)).in('status', ['held', 'pending']).like('kind', 'E:%')
+  const { data: taken } = await db.from('b2b_jobs').update({ status: 'cancelled', last_error: reason })
+    .in('lead_id', data.map((l: any) => l.id)).in('status', ['held', 'pending']).like('kind', 'E:%').select('*')
+  for (const job of taken ?? []) await messageDone(db, job, { sent: false, reason, why: 'cancelled' })
 }
 
 export type JobOutcome =
   | { result: 'done' }
-  | { result: 'cancel'; reason: string }
+  /** `stop`: nobody may write to them now, so the workflow ends as well. */
+  | { result: 'cancel'; reason: string; stop?: boolean }
   | { result: 'later'; at: Date }
+  /** Its workflow asks first now, and nobody has pressed Send now. */
+  | { result: 'hold' }
   | { result: 'retry'; error: string; code?: number }
-  | { result: 'fail'; error: string; code?: number }
+  /** `unsure`: it may have arrived, so no other way is tried either. */
+  | { result: 'fail'; error: string; code?: number; unsure?: boolean }
 
 /** Run everything due. Safe to call as often as you like. */
 export async function runDueJobs(db: any, opts: { limit?: number; leadId?: string } = {}) {
@@ -126,7 +121,7 @@ export async function runJob(db: any, job: any): Promise<JobOutcome | null> {
   try {
     const { data } = await db.from('b2b_leads').select('*').eq('id', job.lead_id).maybeSingle()
     lead = data
-    outcome = lead ? await perform(db, lead, job.kind) : { result: 'cancel', reason: 'lead no longer exists' }
+    outcome = lead ? await perform(db, lead, job) : { result: 'cancel', reason: 'lead no longer exists' }
   } catch (e: any) {
     outcome = { result: 'retry', error: String(e?.message ?? e) }
   }
@@ -136,9 +131,9 @@ export async function runJob(db: any, job: any): Promise<JobOutcome | null> {
   // One more try covers a hiccup at Meta. After that, email — the lead asked
   // us something and should not wait for WhatsApp to work again.
   let byEmail: any = null
-  if (lead && isMessageKind(job.kind) && !isEmailKind(job.kind) && (outcome.result === 'fail' || outcome.result === 'retry')) {
+  if (lead && isMessageKind(job.kind) && !isEmailKind(job.kind) && (outcome.result === 'fail' || outcome.result === 'retry') && !('unsure' in outcome && outcome.unsure)) {
     if (outcome.result === 'fail' || attempts >= 2 || NO_USE_RETRYING.includes(outcome.code ?? 0)) {
-      byEmail = await queueEmail(db, lead, job.kind)
+      byEmail = await queueEmail(db, lead, job)
       if (byEmail) outcome = { result: 'cancel', reason: `WhatsApp could not deliver it (${outcome.error}). Sent by email instead` }
     }
   }
@@ -150,6 +145,8 @@ export async function runJob(db: any, job: any): Promise<JobOutcome | null> {
         ? { status: 'cancelled', last_error: outcome.reason }
         : outcome.result === 'later'
           ? { status: 'pending', run_after: outcome.at.toISOString(), attempts: job.attempts ?? 0 }
+          : outcome.result === 'hold'
+          ? { status: 'held', attempts: job.attempts ?? 0 }
           : outcome.result === 'retry'
             ? {
                 status: 'pending',
@@ -159,7 +156,7 @@ export async function runJob(db: any, job: any): Promise<JobOutcome | null> {
             : { status: 'failed', last_error: outcome.error }
   await db.from('b2b_jobs').update(patch).eq('id', job.id)
 
-  if (outcome.result === 'done' && lead) await afterSent(db, lead, job.kind)
+  if (lead && isMessageKind(job.kind) && !byEmail) await afterMessage(db, lead, job, outcome)
 
   // Say it at the first problem and again when we give up, not on every retry.
   const problem = outcome.result === 'retry' || outcome.result === 'fail' ? outcome.error : null
@@ -168,7 +165,7 @@ export async function runJob(db: any, job: any): Promise<JobOutcome | null> {
       db,
       lead.user_id,
       outcome.result === 'fail' ? 'error' : 'warning',
-      `${label(job.kind)} for ${lead.business_name || 'a B2B lead'} ${outcome.result === 'fail' ? 'failed' : 'did not go out yet'}: ${problem}`,
+      `${label(job)} for ${lead.business_name || 'a B2B lead'} ${outcome.result === 'fail' ? 'failed' : 'did not go out yet'}: ${problem}`,
       `/leads?id=${lead.id}`
     )
   }
@@ -177,11 +174,11 @@ export async function runJob(db: any, job: any): Promise<JobOutcome | null> {
   return outcome
 }
 
-const label = (kind: string) =>
+const label = ({ kind, payload }: { kind: string; payload?: any }) =>
   kind.startsWith('CAPI:') ? 'Meta lead-quality event'
     : kind === 'SHOPIFY_CUSTOMER' ? 'Shopify customer'
     : kind === 'SHOPIFY_REQUEST' ? 'Shopify company request'
-    : `${isEmailKind(kind) ? 'Email' : 'Message'} ${baseKind(kind)}`
+    : `${isEmailKind(kind) ? 'Email' : 'Message'} “${payload?.title || kindLabel(kind)}”`
 
 /**
  * Meta errors that a second try cannot change: not on WhatsApp, held back by
@@ -192,14 +189,14 @@ const NO_USE_RETRYING = [131026, 131049, 130472, 131031, 368]
 const REFUSED_BY_THEM = 131050
 
 /** The same message by email. Null when email is off or not possible. */
-async function queueEmail(db: any, lead: any, kind: string): Promise<any | null> {
+async function queueEmail(db: any, lead: any, message: any): Promise<any | null> {
   try {
     const config = await getB2bConfig(db, lead.user_id)
     if (!config.email_fallback_enabled || !(await emailSettings(db, lead.user_id)) || !lead.contact_id) return null
     const { data: contact } = await db.from('contacts').select('email').eq('id', lead.contact_id).maybeSingle()
     const to = cleanEmail(contact?.email)
     if (!to || (await emailSuppression(db, lead.user_id, to))) return null
-    const id = await enqueueJob(db, lead, `E:${kind}`)
+    const id = await enqueueJob(db, lead, `E:${message.kind}`, { payload: { ...message.payload, copy: true } })
     if (!id) return null
     const { data: job } = await db.from('b2b_jobs').select('*').eq('id', id).maybeSingle()
     return job
@@ -227,42 +224,50 @@ export async function onWhatsAppUndelivered(
   failure: { code: number | null; error: string | null }
 ) {
   const kind = message.automation
-  if (!kind || !message.contact_id || !isMessageKind(kind) || isEmailKind(kind) || !messageFor(kind, null)) return
+  if (!kind || !message.contact_id || !isMessageKind(kind) || isEmailKind(kind)) return
   const { data: job } = await db
-    .from('b2b_jobs').select('id, lead_id, b2b_leads!inner(contact_id)').eq('user_id', userId).eq('kind', kind)
+    .from('b2b_jobs').select('id, kind, lead_id, payload, b2b_leads!inner(contact_id)').eq('user_id', userId).eq('kind', kind)
     .eq('b2b_leads.contact_id', message.contact_id).order('created_at', { ascending: false }).limit(1).maybeSingle()
   if (!job) return
   const { data: lead } = await db.from('b2b_leads').select('*').eq('id', job.lead_id).maybeSingle()
   if (!lead) return
 
   const why = failure.error ?? 'WhatsApp could not deliver it'
-  const email = failure.code === REFUSED_BY_THEM ? null : await queueEmail(db, lead, kind)
+  const email = failure.code === REFUSED_BY_THEM ? null : await queueEmail(db, lead, job)
   await db.from('b2b_jobs')
     .update({ status: 'failed', last_error: email ? `Not delivered (${why}). Sent by email instead` : `Not delivered: ${why}` })
     .eq('id', job.id)
   if (email) await runJob(db, email)
-  else await notify(db, userId, 'warning', `${label(kind)} did not reach ${lead.business_name || 'a B2B lead'}: ${why}`, `/leads?id=${lead.id}`)
+  else await notify(db, userId, 'warning', `${label(job)} did not reach ${lead.business_name || 'a B2B lead'}: ${why}`, `/leads?id=${lead.id}`)
 }
 
-async function perform(db: any, lead: any, kind: string): Promise<JobOutcome> {
+async function perform(db: any, lead: any, job: any): Promise<JobOutcome> {
+  const kind: string = job.kind
   if (kind.startsWith('CAPI:')) return sendStageEvent(db, lead, kind.slice(5) as StageKey)
   if (kind === 'SHOPIFY_CUSTOMER') return syncLeadCustomer(db, lead)
   if (kind === 'SHOPIFY_REQUEST') {
     const res = await requestLeadCompany(db, lead)
     return res.ok ? { result: 'done' } : { result: res.final ? 'fail' : 'retry', error: res.error }
   }
-  return sendLeadMessage(db, lead, kind)
+  return sendLeadMessage(db, lead, job)
 }
 
 /** One message of the sequence, with every reason not to send it checked now. */
-export async function sendLeadMessage(db: any, lead: any, kind: string): Promise<JobOutcome> {
+export async function sendLeadMessage(db: any, lead: any, job: { kind: string; payload?: any }): Promise<JobOutcome> {
+  const kind = job.kind
   const byEmail = isEmailKind(kind)
-  const def = messageFor(kind, lead.segment)
-  if (!def) return { result: 'fail', error: `unknown message ${kind}` }
-  if (lead.is_test) return { result: 'cancel', reason: 'test lead' }
-  // M3 itself closes the lead, so its email copy finds it closed already.
-  const goodbye = byEmail && baseKind(kind) === 'M3' && lead.stage === 'sin_respuesta'
-  if (lead.closed_at && !goodbye) return { result: 'cancel', reason: 'lead closed' }
+  if (lead.is_test) return { result: 'cancel', reason: 'test lead', stop: true }
+  const flow = job.payload?.flow_id ? await loadFlow(db, job.payload.flow_id, lead.user_id) : null
+  if (job.payload?.flow_id && (!flow || flow.status === 'draft')) return { result: 'cancel', reason: 'the workflow was switched off', stop: true }
+  // Between two tries, or over night, the lead may have moved on or the workflow been told to ask first.
+  const over = await runIsOver(db, job.payload?.run_id, lead.user_id)
+  if (over) return { result: 'cancel', reason: over, stop: true }
+  if (flow?.status === 'review' && !job.payload.ok && !job.payload.copy) return { result: 'hold' }
+  const node = nodeOfJob(job, flow ? [flow] : [], lead.segment)
+  if (!node) return flow ? { result: 'cancel', reason: 'this step is no longer in the workflow', stop: true } : { result: 'fail', error: `unknown message ${kind}` }
+  // The goodbye itself closes the lead, so its email copy finds it closed already.
+  const goodbye = !!flow && !!job.payload?.copy && closesAs(flow.nodes, node.config.next) === lead.stage
+  if (lead.closed_at && !goodbye) return { result: 'cancel', reason: 'lead closed', stop: true }
   if (!lead.contact_id) return { result: 'fail', error: 'the lead has no phone number and no email' }
 
   const { data: contact } = await db
@@ -272,7 +277,7 @@ export async function sendLeadMessage(db: any, lead: any, kind: string): Promise
     .maybeSingle()
   if (!contact) return { result: 'fail', error: 'the contact no longer exists' }
   if (contact.opt_in_status === 'opted_out' || contact.is_blocked || (await isSuppressed(db, lead.user_id, contact.phone))) {
-    return { result: 'cancel', reason: 'this person asked not to be contacted' }
+    return { result: 'cancel', reason: 'this person asked not to be contacted', stop: true }
   }
   if (!byEmail && !contact.phone) return { result: 'fail', error: 'the lead has no valid phone number' }
 
@@ -286,45 +291,49 @@ export async function sendLeadMessage(db: any, lead: any, kind: string): Promise
 
   const wrote = [conv?.last_inbound_at, conv?.email_last_inbound_at].some((at) => at && at > lead.created_at)
   // Somebody who writes to us may be answered. Otherwise the tick in the form decides.
-  if (lead.source === 'meta_form' && !lead.consent && !wrote) return { result: 'cancel', reason: 'the form gave no permission for WhatsApp and email' }
-  if (def.nudge) {
-    if (wrote) return { result: 'cancel', reason: 'they replied' }
-    if (conv?.assigned_to || conv?.ai_paused) return { result: 'cancel', reason: 'a person is handling this chat' }
+  if (['meta_form', 'shopify'].includes(lead.source) && !lead.consent && !wrote) return { result: 'cancel', reason: 'the form gave no permission for WhatsApp and email', stop: true }
+  if (node.config.nudge) {
+    if (wrote) return { result: 'cancel', reason: 'they replied', stop: true }
+    if (conv?.assigned_to || conv?.ai_paused) return { result: 'cancel', reason: 'a person is handling this chat', stop: true }
   }
+  if (flow && !job.payload?.copy && !(await stillFits(db, flow, node, job.payload.asked, lead))) return { result: 'cancel', reason: CHANGED }
 
-  // The first message answers a form sent seconds ago, so it may go at any
-  // hour. Everything timed by us waits for the day.
-  if (!FIRST.includes(baseKind(kind))) {
+  // The answer to a form sent seconds ago may go at any hour. Everything
+  // timed by us waits for the day.
+  if (!node.config.any_hour) {
     const slot = nextFollowupSlot(new Date())
     if (slot) return { result: 'later', at: slot }
   }
 
-  const vars = messageVars(def, lead, contact.name)
-  const text = renderMessage(def.body, vars)
+  const [{ data: rows }, config] = await Promise.all([
+    db.from('message_templates').select('*').eq('user_id', lead.user_id).in('name', templateNames([{ nodes: [node] }])),
+    getB2bConfig(db, lead.user_id),
+  ])
+  const offer = offerOf(config)
+  const words = wordsOf(node, library(rows), valuesFor(lead, contact.name, offer))
+  if (!words) return { result: 'fail', error: 'this message no longer exists in Templates' }
+  if (!words.text) return { result: 'fail', error: 'the message is empty' }
+  const template = words.template
 
   if (byEmail) {
     const mailed = await sendEmail(db, lead.user_id, {
-      contact, conversationId, subject: def.subject, text: emailBody(text), senderType: 'bot', automation: kind,
+      contact, conversationId, subject: words.subject || offer.brand, text: emailBody(words.text, offer), senderType: 'bot', automation: kind,
       idempotencyKey: `${lead.id}:${kind}`,
     })
     return mailed.ok ? { result: 'done' } : { result: mailed.final ? 'fail' : 'retry', error: mailed.error }
   }
 
   const inWindow = canSendFreeText(conv?.last_inbound_at)
-  if (!inWindow && !def.template) {
-    return { result: 'fail', error: 'the 24-hour window is closed and this message has no template — write to them by hand' }
+  if (!inWindow && !template) {
+    return { result: 'fail', error: 'the 24-hour window is closed, so only an approved message can be sent' }
   }
 
   const sent = inWindow
-    ? await sendWhatsApp(lead.user_id, contact.phone, { kind: 'text', body: text })
-    : await sendTemplate(
-        lead.user_id,
-        contact.phone,
-        def.template!,
-        vars.length ? [{ type: 'body', parameters: vars.map((v) => ({ type: 'text' as const, text: v })) }] : undefined,
-        'es'
-      )
+    ? await sendWhatsApp(lead.user_id, contact.phone, { kind: 'text', body: words.text })
+    : await sendTemplate(lead.user_id, contact.phone, template!.name, templateBody(template!.params), template!.language)
+  const text = inWindow ? words.text : template!.text
   if (!sent.ok) {
+    if (sent.unsure) return { result: 'fail', error: `${sent.error}. It may have arrived, so check the chat before sending it again`, unsure: true }
     if (sent.code === REFUSED_BY_THEM) return { result: 'cancel', reason: 'they switched off our marketing messages in WhatsApp' }
     return { result: 'retry', error: sent.error, code: sent.code }
   }
@@ -336,8 +345,8 @@ export async function sendLeadMessage(db: any, lead: any, kind: string): Promise
     sender_type: 'bot',
     content_type: inWindow ? 'text' : 'template',
     content: text,
-    template_name: inWindow ? null : def.template,
-    template_language: inWindow ? null : 'es',
+    template_name: inWindow ? null : template!.name,
+    template_language: inWindow ? null : template!.language,
     message_id: sent.wamid,
     status: 'sent',
     automation: kind,
@@ -349,23 +358,19 @@ export async function sendLeadMessage(db: any, lead: any, kind: string): Promise
   return { result: 'done' }
 }
 
-/** What one sent message leads to, whichever way it went. */
-async function afterSent(db: any, lead: any, sentKind: string) {
-  if (!isMessageKind(sentKind)) return
-  const kind = baseKind(sentKind)
-  const { moveLead } = await import('./stages')
-  const config = await getB2bConfig(db, lead.user_id)
-  const next = (k: string, hours: number) =>
-    enqueueJob(db, lead, k, { runAfter: new Date(Date.now() + hours * HOUR), held: !config.followups_enabled })
-
-  if (FIRST.includes(kind)) {
-    if (lead.stage === 'nuevo') await moveLead(db, lead.user_id, lead, 'contactado')
-    await next(kind === 'M1' ? 'M2' : 'W2', 24)
+/** The message is out, or never will be: its workflow goes on from here. */
+async function afterMessage(db: any, lead: any, job: any, outcome: JobOutcome) {
+  if (outcome.result === 'later' || outcome.result === 'hold' || outcome.result === 'retry') return
+  if (job.payload?.run_id) {
+    await messageDone(db, job,
+      outcome.result === 'done' ? { sent: true }
+        : outcome.result === 'fail' ? { sent: false, reason: outcome.error, why: 'cannot' }
+        : { sent: false, reason: outcome.reason, why: outcome.stop ? 'stop' : 'cannot' })
+  } else if (outcome.result === 'done' && lead.stage === 'nuevo' && ['M1', 'W1'].includes(baseKind(job.kind))) {
+    // Queued before there were workflows.
+    const { moveLead } = await import('./stages')
+    await moveLead(db, lead.user_id, lead, 'contactado')
   }
-  // Day 3 counted from the lead, so two days after the day-1 reminder.
-  if (kind === 'M2') await next('M3', 48)
-  if (kind === 'M3') await moveLead(db, lead.user_id, lead, 'sin_respuesta')
-  if (kind === 'M9' && lead.stage === 'kit_recibido') await moveLead(db, lead.user_id, lead, 'cuenta')
 }
 
 /** A crash mid-send leaves a row running. Never resend it; say so instead. */
@@ -375,9 +380,10 @@ export async function flagStuckJobs(db: any): Promise<number> {
     .update({ status: 'failed', last_error: 'interrupted — check the chat before sending it again' })
     .eq('status', 'running')
     .lt('updated_at', new Date(Date.now() - 10 * 60_000).toISOString())
-    .select('id, user_id, lead_id, kind')
+    .select('id, user_id, lead_id, kind, payload')
   for (const j of data ?? []) {
-    await notify(db, j.user_id, 'error', `${label(j.kind)} was interrupted. Check the chat before sending it again.`, `/leads?id=${j.lead_id}`)
+    await notify(db, j.user_id, 'error', `${label(j)} was interrupted. Check the chat before sending it again.`, `/leads?id=${j.lead_id}`)
+    await messageDone(db, j, { sent: false, reason: 'it was interrupted while sending', why: 'cannot' })
   }
   return data?.length ?? 0
 }

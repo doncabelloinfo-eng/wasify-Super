@@ -9,8 +9,7 @@ import { isCodOrder, buildOrderVars } from '@/lib/engines/cod'
 import { urlSuffix, reminderPatch, MAX_SEND_ATTEMPTS, recoveryAnchor, tooOldToStart, marketingAllowed } from '@/lib/engines/recovery'
 import { matchesDefinition, rfmLabel } from '@/lib/engines/segments'
 import { bestFaq } from '@/lib/engines/chatbot'
-import { validateTemplate } from '@/app/api/templates/[id]/submit/route'
-import { validateNodes } from '@/app/api/flows/[id]/route'
+import { validateTemplate } from '@/lib/whatsapp/templates'
 import { normalizeShopDomain } from '@/app/api/shopify/connect/route'
 import { rowTagNames } from '@/app/api/contacts/import/route'
 import { prepareRows, phoneKey, phoneIndex, backfillPatch, chunk } from '@/lib/contacts-import'
@@ -700,32 +699,6 @@ describe('template validation', () => {
   it('requires {{1}} in a dynamic URL button', () => {
     const buttons = [{ kind: 'url', text: 'Ver carrito', url: 'https://store.com/cart', dynamic: true }]
     expect(validateTemplate({ ...base, buttons }).some((i) => i.includes('{{1}}'))).toBe(true)
-  })
-})
-
-/* ------------------------------------------------------------------ */
-/* Flow validation                                                     */
-/* ------------------------------------------------------------------ */
-
-describe('flow validation', () => {
-  it('accepts a wired-up flow', () => {
-    const nodes = [
-      { node_key: 'a', node_type: 'buttons', config: { body: '¿Qué tal?', buttons: [{ id: 'y', title: 'Bien', next: 'b' }] } },
-      { node_key: 'b', node_type: 'message', config: { body: '¡Genial!' } },
-    ]
-    expect(validateNodes(nodes)).toEqual([])
-  })
-
-  it('flags a button pointing at a missing step', () => {
-    const nodes = [
-      { node_key: 'a', node_type: 'buttons', config: { body: 'Hola', buttons: [{ id: 'y', title: 'Sí', next: 'ghost' }] } },
-    ]
-    expect(validateNodes(nodes)[0].message).toMatch(/missing step/)
-  })
-
-  it('flags empty content', () => {
-    expect(validateNodes([{ node_key: 'a', node_type: 'message', config: {} }])[0].message).toMatch(/no text/)
-    expect(validateNodes([{ node_key: 'a', node_type: 'delay', config: {} }])[0].message).toMatch(/no duration/)
   })
 })
 
@@ -2020,7 +1993,7 @@ describe('broadcast shape safety', () => {
     expect(validateTemplate(draft).some((i) => i.includes('sample file'))).toBe(true)
     expect(validateTemplate({ ...draft, sample_values: { header_handle: '4:abc' } })).toEqual([])
 
-    const submit = readFileSync(join(process.cwd(), 'src/app/api/templates/[id]/submit/route.ts'), 'utf8')
+    const submit = readFileSync(join(process.cwd(), 'src/lib/whatsapp/templates.ts'), 'utf8')
     expect(submit).toContain('header_handle')
     // The upload leg is app-scoped and non-JSON — OAuth scheme + file_offset.
     const upload = readFileSync(join(process.cwd(), 'src/app/api/templates/upload-sample/route.ts'), 'utf8')

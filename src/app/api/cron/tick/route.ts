@@ -4,7 +4,7 @@ import { isAuthorizedCron, cronUnauthorizedBody } from '@/lib/cron'
 import { runCodTimers } from '@/lib/engines/cod'
 import { runRecoveryTimers } from '@/lib/engines/recovery'
 import { runDueAutomations } from '@/lib/engines/automations'
-import { resumeDueFlowRuns } from '@/lib/engines/flows'
+import { catchUp, resumeDueFlowRuns } from '@/lib/workflows/engine'
 import { sendDueBroadcasts } from '@/lib/engines/broadcasts'
 import { retryShopifyPushQueue } from '@/lib/shopify/push-queue'
 import { flagStuckJobs, runDueJobs } from '@/lib/b2b/jobs'
@@ -51,6 +51,7 @@ export async function GET(request: Request) {
     ['b2b-accounts', () => pollApprovals(db)],
     ['b2b-jobs', () => runDueJobs(db)],
     ['b2b-stuck', () => flagStuckJobs(db)],
+    ['flows-catch-up', () => catchUp(db)],
     ['b2b-handoffs', () => remindOpenHandoffs(db)],
     // Last, because one lost answer can take a minute.
     ['ai-unanswered', () => sweepUnanswered(db)],

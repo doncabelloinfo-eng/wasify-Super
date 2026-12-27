@@ -4,15 +4,22 @@ import { join } from 'path'
 import { amountsIn, checkReply, percentagesIn } from '@/lib/ai/guard'
 import { conversationBrief, systemPrompt, transcriptLine } from '@/lib/ai/prompt'
 import { splitHistory } from '@/lib/ai/agent'
-import { TOOLS } from '@/lib/ai/tools'
+import { toolsFor } from '@/lib/ai/tools'
 import { mayCallWithAi } from '@/lib/b2b/calls'
 import { stageEventBody } from '@/lib/b2b/capi'
 import { planCleanup, storageLevel } from '@/lib/b2b/cleanup'
-import { MESSAGES, messageFor, messageVars, renderMessage, STAGES, templateDrafts } from '@/lib/b2b/facts'
+import { MESSAGES, STAGES, templateDrafts } from '@/lib/b2b/facts'
 import { boxUse, parseMetaLead, rehearseForm, segmentFromAnswer, spanishPhone, spanishPostalCode, type ConsentBox } from '@/lib/b2b/form'
 import { isWorkingTime, nextFollowupSlot, workingMinutes } from '@/lib/b2b/hours'
 import { sendLeadMessage } from '@/lib/b2b/jobs'
 import { noteWithSummary } from '@/lib/b2b/shopify'
+import { DEFAULT_OFFER } from '@/lib/b2b/offer'
+import { namedMessage, wordsOf } from '@/lib/workflows/message'
+import { valuesFor } from '@/lib/workflows/vars'
+
+/** The words of a message for this type of business. */
+const words = (kind: string, segment: 'SAL' | 'TIE' | 'DIS', lead: any = null, name: string | null = null) =>
+  wordsOf(namedMessage(kind, segment)!, {}, valuesFor(lead, name, DEFAULT_OFFER))!.text
 
 const ok = { segment: 'SAL' as const, toolAmounts: [] as number[], introduced: true }
 
@@ -80,12 +87,12 @@ describe('what the agent is told', () => {
   it('never speaks of a minimum order, and keeps the kit away from distributors', () => {
     for (const text of [systemPrompt(), ...templateDrafts().map((t) => t.body_text)]) expect(text).not.toMatch(/desde 1 unidad|m[ií]nimo/i)
     expect(systemPrompt()).toContain('Distribuidores: no reciben el kit gratis')
-    for (const kind of ['W1', 'W2', 'M9']) expect(messageFor(kind, 'DIS')!.body).not.toMatch(/kit/i)
+    for (const kind of ['W1', 'W2', 'M9']) expect(words(kind, 'DIS')).not.toMatch(/kit/i)
   })
 
   it('ties the kit to an order for shops only, and never speaks of a check', () => {
-    for (const kind of ['M1', 'M4', 'M9']) expect(messageFor(kind, 'TIE')!.body, kind).toMatch(/kit (va incluido con el primer pedido|gratis de 5 productos va incluido)/)
-    for (const kind of ['M1', 'M2', 'M4']) expect(messageFor(kind, 'SAL')!.body, kind).not.toMatch(/pedido/i)
+    for (const kind of ['M1', 'M4', 'M9']) expect(words(kind, 'TIE'), kind).toMatch(/kit (va incluido con el primer pedido|gratis de 5 productos va incluido)/)
+    for (const kind of ['M1', 'M2', 'M4']) expect(words(kind, 'SAL'), kind).not.toMatch(/pedido/i)
     for (const def of Object.values(MESSAGES)) expect(def.subject + def.body).not.toMatch(/verific|revis/i)
     expect(systemPrompt()).toContain('Tiendas: el kit va incluido con su primer pedido')
   })
@@ -117,10 +124,11 @@ describe('what the agent is told', () => {
   })
 
   it('has no tool that approves, orders or pays', () => {
-    expect(TOOLS.map((t) => t.name)).toEqual([
+    const tools = toolsFor('English')
+    expect(tools.map((t) => t.name)).toEqual([
       'update_contact', 'check_postal_code', 'search_products', 'request_verification', 'handoff_to_human', 'opt_out',
     ])
-    for (const t of TOOLS) {
+    for (const t of tools) {
       expect(t.strict).toBe(true)
       expect((t.input_schema as any).additionalProperties).toBe(false)
     }
@@ -153,8 +161,8 @@ describe('what a lead has agreed to', () => {
       call({}, {}, { suppression_list: [{ phone: '34612345678' }] })]) expect(await no).toMatchObject({ ok: false })
   })
   it('sends no message of ours when the form gave no permission', async () => {
-    const send = (l: any) => sendLeadMessage(tables({ contacts: [contact], conversations: [{ id: 'v', last_inbound_at: null }] }), { ...lead, ...l }, 'M1')
-    expect(await send({ consent: false })).toEqual({ result: 'cancel', reason: 'the form gave no permission for WhatsApp and email' })
+    const send = (l: any) => sendLeadMessage(tables({ contacts: [contact], conversations: [{ id: 'v', last_inbound_at: null }] }), { ...lead, ...l }, { kind: 'M1' })
+    expect(await send({ consent: false })).toEqual({ result: 'cancel', reason: 'the form gave no permission for WhatsApp and email', stop: true })
   })
 })
 
@@ -295,16 +303,17 @@ describe('messages and stages', () => {
   })
 
   it('never sends an empty variable', () => {
+    const nobody = valuesFor({ tracking_url: 'https://x.es/1' }, null, DEFAULT_OFFER)
     for (const def of Object.values(MESSAGES)) {
-      const vars = messageVars(def, { tracking_url: 'https://x.es/1' }, null)
-      expect(vars.every((v) => v.trim())).toBe(true)
-      expect(renderMessage(def.body, vars)).not.toContain('{{')
+      const sent = wordsOf({ key: 'a', type: 'template', config: { template_name: def.template } }, {}, nobody)!
+      expect(sent.template!.params.every((v) => v.trim()), def.template).toBe(true)
+      expect(sent.text).not.toContain('{{')
     }
   })
 
   it('never offers a distributor the 60%', () => {
-    for (const kind of ['W1', 'W2', 'M9', 'E:M9', 'M10:55']) expect(messageFor(kind, 'DIS')!.body).not.toContain('%')
-    expect(messageFor('M6', 'TIE')!.body).toContain('tu tienda')
+    for (const kind of ['W1', 'W2', 'M9', 'E:M9', 'M10:55']) expect(words(kind, 'DIS')).not.toContain('%')
+    expect(words('M6', 'TIE')).toContain('tu tienda')
   })
 
   it('keeps one won stage and two exits', () => {

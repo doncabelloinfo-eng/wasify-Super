@@ -2,7 +2,8 @@ import type Anthropic from '@anthropic-ai/sdk'
 import { notify } from '@/lib/contacts'
 import { normalize } from '@/lib/engines/types'
 import { optOutContact } from '@/lib/engines/recovery'
-import { OFFER, type Segment } from '@/lib/b2b/facts'
+import type { Segment } from '@/lib/b2b/facts'
+import { DEFAULT_OFFER, kitRule, type Offer } from '@/lib/b2b/offer'
 import { spanishPostalCode } from '@/lib/b2b/form'
 import { ensureLeadForContact, refreshZone, requestCompany, setSegment } from '@/lib/b2b/leads'
 import { checkZone } from '@/lib/b2b/shopify'
@@ -11,7 +12,7 @@ import { checkZone } from '@/lib/b2b/shopify'
 
 const text = (description: string) => ({ type: 'string' as const, description })
 
-export const TOOLS: Anthropic.Tool[] = [
+export const toolsFor = (teamLanguage: string): Anthropic.Tool[] => [
   {
     name: 'update_contact',
     description: 'Guarda en la ficha los datos que el contacto acaba de dar. Manda solo los campos nuevos o corregidos.',
@@ -31,7 +32,7 @@ export const TOOLS: Anthropic.Tool[] = [
         provinces: text('Distribuidores: provincias donde trabaja'),
         sales_points: text('Distribuidores: cuántos puntos de venta atiende'),
         tax_id: text('NIF, solo para abrir la cuenta mayorista'),
-        kit_products: { type: 'array', items: { type: 'string' }, description: `Productos elegidos para el kit, máximo ${OFFER.kitItems}` },
+        kit_products: { type: 'array', items: { type: 'string' }, description: 'Productos elegidos para el kit, como máximo los que lleva el kit' },
         summary: text('Cómo queda la conversación, en una o dos frases en inglés, para el equipo'),
       },
     },
@@ -61,7 +62,7 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object', additionalProperties: false, required: ['evidence', 'recommendation'],
       properties: {
-        evidence: text('Qué ha mandado y qué se ve, en Roman Urdu (urdu con letras latinas)'),
+        evidence: text(`Qué ha mandado y qué se ve. Escríbelo en ${teamLanguage}`),
         recommendation: { type: 'string', enum: ['approve', 'doubtful'], description: 'approve si la prueba es clara' },
       },
     },
@@ -73,8 +74,8 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: {
       type: 'object', additionalProperties: false, required: ['reason', 'summary', 'suggested_reply'],
       properties: {
-        reason: text('Motivo en pocas palabras, en Roman Urdu'),
-        summary: text('Resumen corto en Roman Urdu: quién es, qué tipo de negocio, qué quiere y por qué lo pasas'),
+        reason: text(`Motivo en pocas palabras. Escríbelo en ${teamLanguage}`),
+        summary: text(`Resumen corto: quién es, qué tipo de negocio, qué quiere y por qué lo pasas. Escríbelo en ${teamLanguage}`),
         suggested_reply: text('Respuesta en español lista para que la persona la edite y la envíe. No inventes condiciones.'),
       },
     },
@@ -105,6 +106,7 @@ export type ToolState = {
   optedOut: boolean
   channel?: 'whatsapp' | 'email'
   used: string[]
+  offer?: Offer
 }
 
 /** A consumer asking about a parcel never becomes a B2B lead; a business does. */
@@ -169,8 +171,9 @@ async function updateContact(state: ToolState, input: Record<string, unknown>) {
   const segment = ['SAL', 'TIE', 'DIS'].includes(String(input.segment)) ? (input.segment as Segment) : null
   if (Array.isArray(input.kit_products)) {
     const items = input.kit_products.map((p) => str(p, 120)).filter(Boolean) as string[]
-    if (items.length && (segment ?? state.lead?.segment) === 'DIS') rejected.push('kit_products: los distribuidores no reciben kit')
-    else if (items.length > OFFER.kitItems) rejected.push(`kit_products: el kit lleva ${OFFER.kitItems} productos como máximo`)
+    const offer = state.offer ?? DEFAULT_OFFER
+    if (items.length && kitRule(offer, segment ?? state.lead?.segment) === 'none') rejected.push('kit_products: este tipo de negocio no recibe kit')
+    else if (items.length > offer.kitItems) rejected.push(`kit_products: el kit lleva ${offer.kitItems} productos como máximo`)
     else if (items.length) leadPatch.kit_products = items
   }
 

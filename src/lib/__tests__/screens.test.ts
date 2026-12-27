@@ -1,40 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { kindLabel, isTeamTemplate, stageMessages, templateFields, templateTitle, trackingLink } from '@/lib/b2b/facts'
+import { kindLabel, isTeamTemplate, templateFields, templateTitle, trackingLink } from '@/lib/b2b/facts'
 import { withoutTags } from '@/lib/email/text'
 import { previewText } from '@/lib/preview'
-
-describe('the messages a stage change sends', () => {
-  const kinds = (lead: Parameters<typeof stageMessages>[0], to: Parameters<typeof stageMessages>[1]) => stageMessages(lead, to).map((m) => m.kind)
-
-  it('says nothing about a parcel before there is a tracking link', () => {
-    expect(kinds({ segment: 'SAL' }, 'kit_enviado')).toEqual([])
-    expect(kinds({ segment: 'SAL', tracking_url: 'https://x.es/1' }, 'kit_enviado')).toEqual(['M5'])
-  })
-  it('leaves a distributor to a person', () => {
-    expect(kinds({ segment: 'DIS' }, 'verificado')).toEqual([])
-    expect(kinds({ segment: 'DIS', tracking_url: 'https://x.es/1' }, 'kit_enviado')).toEqual([]) // no kit for them
-    expect(kinds({ segment: 'SAL' }, 'verificado')).toEqual(['M4'])
-  })
-  it('offers what fits the account they have', () => {
-    expect(kinds({ segment: 'SAL' }, 'kit_recibido')).toEqual(['M6', 'M7'])
-    expect(kinds({ segment: 'SAL', shopify_company_id: 'gid://1' }, 'kit_recibido')).toEqual(['M6'])
-    expect(kinds({ segment: 'SAL', account_active_at: '2026-12-01' }, 'kit_recibido')).toEqual(['M6', 'M9'])
-  })
-  it('gives a shop its kit inside the first order, so asks its opinion after it', () => {
-    expect(kinds({ segment: 'TIE' }, 'verificado')).toEqual(['M4'])
-    expect(kinds({ segment: 'TIE' }, 'primer_pedido')).toEqual(['M8', 'M6'])
-    expect(kinds({ segment: 'TIE' }, 'kit_recibido')).toEqual(['M6'])
-    expect(kinds({ segment: 'SAL' }, 'primer_pedido')).toEqual(['M8'])
-  })
-  it('promises no kit before the type of business is known', () => {
-    expect(kinds({ segment: null }, 'verificado')).toEqual([])
-  })
-  it('sends nothing for a stage without a message', () => {
-    expect(kinds({ segment: 'SAL' }, 'no_cualificado')).toEqual([])
-  })
-})
 
 describe('tracking link', () => {
   it('takes an address or a Correos number', () => {
@@ -62,9 +31,10 @@ describe('words the team reads', () => {
     expect(isTeamTemplate('b2b_m4_verificado')).toBe(false)
   })
   it('fills in what it knows, and knows only our own templates', () => {
-    const fields = templateFields('b2b_m5_kit_enviado', { business_name: 'Salón Ana', tracking_url: 'https://x.es/1' }, 'Ana López')
+    const fields = templateFields({ name: 'b2b_m5_kit_enviado' }, { business_name: 'Salón Ana', tracking_url: 'https://x.es/1' }, 'Ana López')
     expect(fields?.map((f) => f.value)).toContain('https://x.es/1')
-    expect(templateFields('winback_45d_es', null, 'Ana')).toBeNull()
+    expect(templateFields({ name: 'winback_45d_es' }, null, 'Ana')).toBeNull()
+    expect(templateFields({ name: 'winback_45d_es', vars: ['first_name'] }, null, 'ana lópez')).toEqual([{ label: 'First name', value: 'Ana' }])
   })
   it('takes tags out of a text, not addresses', () => {
     expect(withoutTags('Hola <b>Bea</b><br/>').replace(/\s+/g, ' ').trim()).toBe('Hola Bea')

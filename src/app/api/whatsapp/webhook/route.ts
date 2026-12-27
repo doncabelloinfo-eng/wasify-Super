@@ -468,7 +468,7 @@ async function handleTemplateStatus(db: any, value: any, signer: Signer, wabaId:
 
   let query = db.from('message_templates').update({
     status,
-    rejected_reason: value.reason ?? null,
+    rejected_reason: value.reason === 'NONE' ? null : value.reason ?? null,
     ...(status === 'APPROVED' ? { approved_at: new Date().toISOString() } : {}),
   })
 

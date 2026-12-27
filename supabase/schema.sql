@@ -572,8 +572,8 @@ create table if not exists public.flows (
   user_id        uuid not null references auth.users(id) on delete cascade,
   name           text not null,
   description    text,
-  status         text not null default 'draft',   -- draft|active|paused|archived
-  trigger_type   text not null default 'keyword', -- keyword|first_message|order_created|checkout_abandoned|manual|tag_added
+  status         text not null default 'draft',   -- draft|review|active (review: a person sends every message)
+  trigger_type   text not null default 'keyword', -- see TriggerType in src/lib/workflows/model.ts
   trigger_config jsonb not null default '{}'::jsonb,
   version        integer not null default 1,
 
@@ -592,7 +592,7 @@ create table if not exists public.flow_nodes (
   flow_id     uuid not null references public.flows(id) on delete cascade,
   node_key    text not null,                  -- stable id referenced by branches
   position    integer not null default 0,
-  node_type   text not null,                  -- message|template|buttons|list|condition|delay|tag|assign|webhook|end
+  node_type   text not null,                  -- see NodeType in src/lib/workflows/model.ts
   -- config: { "body":"…", "buttons":[{ "id":"yes","title":"Sí","next":"node_3" }], "next":"node_2" }
   config      jsonb not null default '{}'::jsonb,
   created_at  timestamptz not null default now(),
@@ -606,18 +606,13 @@ create table if not exists public.flow_runs (
   user_id       uuid not null references auth.users(id) on delete cascade,
   flow_id       uuid not null references public.flows(id) on delete cascade,
   contact_id    uuid not null references public.contacts(id) on delete cascade,
-  status        text not null default 'active',   -- active|completed|failed|paused|abandoned
+  status        text not null default 'active',   -- active|completed|stopped|failed|abandoned
   current_node  text,
   context       jsonb not null default '{}'::jsonb,
   resume_after  timestamptz,
   started_at    timestamptz not null default now(),
   ended_at      timestamptz
 );
-
--- ONE active run per (tenant, contact) — the guard that stops two flows
--- from talking over each other in the same thread.
-create unique index if not exists flow_runs_one_active_uidx
-  on public.flow_runs(user_id, contact_id) where status = 'active';
 
 create index if not exists flow_runs_flow_idx   on public.flow_runs(flow_id, started_at desc);
 create index if not exists flow_runs_resume_idx on public.flow_runs(resume_after) where status = 'active';
@@ -1858,6 +1853,25 @@ alter table public.b2b_leads  add column if not exists account_active_at timesta
 alter table public.b2b_config add column if not exists lead_form_id    text;
 alter table public.b2b_config add column if not exists lead_form_name  text;
 alter table public.b2b_config add column if not exists lead_form_boxes jsonb   not null default '[]'::jsonb;
+
+-- Workflows for leads. One run is one lead going through one workflow; run_key
+-- names the event that started it, so the same event never starts it twice.
+alter table public.flow_runs         add column if not exists lead_id uuid references public.b2b_leads(id) on delete cascade;
+alter table public.flow_runs         add column if not exists run_key text;
+-- Which step of which run a queued message belongs to: {flow_id, run_id, node}.
+alter table public.b2b_jobs          add column if not exists payload jsonb not null default '{}'::jsonb;
+-- What the business offers (src/lib/b2b/offer.ts). Empty: the starting values.
+alter table public.b2b_config        add column if not exists offer   jsonb not null default '{}'::jsonb;
+-- What {{1}}, {{2}}… stand for, in order: ["first_name","business_name"]
+alter table public.message_templates add column if not exists vars    jsonb not null default '[]'::jsonb;
+
+-- A lead can be in several workflows at once. A chat with buttons only in one,
+-- or two of them would talk over each other in the same thread.
+drop index if exists public.flow_runs_one_active_uidx;
+create unique index if not exists flow_runs_one_chat_uidx on public.flow_runs(user_id, contact_id) where status = 'active' and lead_id is null;
+create unique index if not exists flow_runs_key_uidx on public.flow_runs(run_key);
+create index if not exists flow_runs_lead_idx on public.flow_runs(lead_id) where lead_id is not null;
+create index if not exists b2b_jobs_run_idx   on public.b2b_jobs((payload->>'run_id')) where payload ? 'run_id';
 alter table public.b2b_leads  add column if not exists call_consent    boolean not null default false;
 alter table public.b2b_leads  add column if not exists consent_answers jsonb   not null default '[]'::jsonb;
 

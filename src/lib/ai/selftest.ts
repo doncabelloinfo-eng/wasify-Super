@@ -2,6 +2,7 @@ import { converse } from './agent'
 import { claudeProblem, explainVoice, summarize, writeFor } from './assist'
 import { conversationBrief, systemPrompt, type HistoryMessage } from './prompt'
 import type { ToolState } from './tools'
+import { DEFAULT_OFFER, type Offer } from '@/lib/b2b/offer'
 
 /**
  * Asks Claude for everything the app uses it for, about a salon that does not
@@ -32,8 +33,8 @@ function nowhere(): any {
   return chain
 }
 
-export async function testClaude(now = new Date()): Promise<SelfTest[]> {
-  const chat: any = { contact: { name: 'Lucía' }, lead: null, messages: CHAT, olderMessages: 0 }
+export async function testClaude(offer: Offer = DEFAULT_OFFER, now = new Date()): Promise<SelfTest[]> {
+  const chat: any = { contact: { name: 'Lucía' }, lead: null, messages: CHAT, olderMessages: 0, offer }
   const lead = { id: 'test', segment: 'SAL', stage: 'nuevo', verification: 'none', source: 'whatsapp', kit_products: [] }
 
   const one = async (name: string, asked: string, run: () => Promise<string>): Promise<SelfTest> => {
@@ -46,7 +47,7 @@ export async function testClaude(now = new Date()): Promise<SelfTest[]> {
   }
 
   return Promise.all([
-    one('Voice message', VOICE, () => explainVoice(VOICE)),
+    one('Voice message', VOICE, () => explainVoice(VOICE, offer)),
     one('Chat summary', CHAT[2].content!, async () => {
       const s = await summarize(chat, now)
       return [s.new_message, s.summary, s.next_step].join('\n')
@@ -58,11 +59,11 @@ export async function testClaude(now = new Date()): Promise<SelfTest[]> {
     one('AI agent', FIRST, async () => {
       const contact = { id: 'test', name: 'Lucía', phone: null, email: null }
       const state: ToolState = {
-        db: nowhere(), userId: 'test', contact, lead, conversationId: 'test', channel: 'whatsapp',
+        db: nowhere(), userId: 'test', offer, contact, lead, conversationId: 'test', channel: 'whatsapp',
         amounts: [], handoff: null, optedOut: false, used: [], mediaRefs: [],
       }
       const out = await converse({
-        system: systemPrompt(),
+        system: systemPrompt({ offer }),
         content: [{ type: 'text', text: conversationBrief({ contact, lead, history: [], fresh: [CHAT[0]], channel: 'whatsapp', olderMessages: 0, now }) }],
         state, introduced: false,
         usage: { input_tokens: 0, output_tokens: 0, cached_tokens: 0 },

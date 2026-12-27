@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
 
 // The Page, the dataset and their tokens come from Integrations > Meta alone.
 const SECRETS = ['email_api_key', 'email_webhook_secret'] as const
-const SWITCHES = ['intake_enabled', 'first_message_enabled', 'followups_enabled', 'shopify_sync_enabled', 'capi_enabled', 'email_enabled', 'email_fallback_enabled', 'company_request_enabled'] as const
+const SWITCHES = ['intake_enabled', 'shopify_sync_enabled', 'capi_enabled', 'email_enabled', 'email_fallback_enabled', 'company_request_enabled'] as const
 const TEXTS = ['price_list_id', 'email_from_name'] as const
 
 /** What the flow sent in the last 7 days and how far it got, per channel. */
@@ -39,11 +39,12 @@ async function flowStats(supabase: any) {
 async function view(supabase: any, userId: string) {
   const config = await getB2bConfig(supabase, userId)
   const names = templateDrafts().map((t) => t.name)
-  const [templates, products, shopify, stats] = await Promise.all([
+  const [templates, products, shopify, stats, flows] = await Promise.all([
     supabase.from('message_templates').select('name, status').in('name', names),
     supabase.from('b2b_products').select('synced_at', { count: 'exact' }).order('synced_at', { ascending: false }).limit(1),
     supabase.from('shopify_config').select('connection_status, consumer_import_enabled').eq('user_id', userId).maybeSingle(),
     flowStats(supabase),
+    supabase.from('flows').select('id, name, status, trigger_type').order('created_at'),
   ])
   const status = new Map((templates.data ?? []).map((t: any) => [t.name, t.status]))
   const { page_access_token, capi_access_token, email_api_key, email_webhook_secret, verify_token, ...open } = config
@@ -56,7 +57,7 @@ async function view(supabase: any, userId: string) {
       has_email_secret: !!email_webhook_secret,
     },
     email_webhook_url: `${siteUrl() ?? ''}/api/email/webhook?t=${userId}`,
-    stats,
+    stats, flows: flows.data ?? [],
     templates: names.map((name) => ({ name, status: status.get(name) ?? 'MISSING' })),
     products: { count: products.count ?? 0, synced_at: products.data?.[0]?.synced_at ?? null },
     shopify: { connected: shopify.data?.connection_status === 'connected', consumer_import: shopify.data?.consumer_import_enabled ?? true },

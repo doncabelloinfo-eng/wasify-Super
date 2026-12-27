@@ -2,7 +2,8 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import { MESSAGES, templateTitle } from '@/lib/b2b/facts'
+import { templateTitle } from '@/lib/b2b/facts'
+import { STATUS_LABEL, type FlowStatus } from '@/lib/workflows/model'
 import { LeadForm } from './LeadForm'
 import { Button, Card, CardTitle, ErrorState, Input, Pill, Select, Table, TableSkeleton, Td, Th, Toggle, dateTime, num, useToast, type PillTone } from '@/components/ui'
 
@@ -98,7 +99,7 @@ export function SetupTab() {
       </span>
     )
   }
-  const statusOf = (name: string | null) => data.templates.find((t: any) => t.name === name)?.status
+  const welcome = data.flows.filter((f: any) => f.trigger_type === 'lead_created')
   const approved = data.templates.filter((t: any) => t.status === 'APPROVED').length
   const hasEmail = !!c.has_email_key && !!c.email_address
   const steps: Array<[string, string, boolean, string]> = [
@@ -138,8 +139,9 @@ export function SetupTab() {
         {c.last_error && <div className="mt-3 text-[12.5px]" style={{ color: 'var(--w-error-text)' }}>Last problem: {c.last_error}</div>}
         <div className="mt-4 flex flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--w-border)' }}>
           {toggle('intake_enabled', 'Receive leads', 'Save new leads from the chosen form. Other forms of the Page are left alone', !c.page_name ? 'First choose the Page in Integrations' : !c.lead_form_id && 'First choose the form above')}
-          {toggle('first_message_enabled', 'Send the first message by itself', 'Within a minute of the form. Off: it waits in the lead for you to press Send', [MESSAGES.M1, MESSAGES.M1_TIE, MESSAGES.W1].some((m) => statusOf(m.template) !== 'APPROVED') && 'Meta has to approve the three welcome templates first')}
-          {toggle('followups_enabled', 'Send the follow-ups by themselves', 'Reminders after 24 hours and 3 days, kit and first-order messages, 09:00 to 20:00', !approved && 'Meta has to approve the templates first')}
+          <div className="text-[13px]">
+            What a new lead gets is set in <Link href="/flows" style={{ color: 'var(--w-green-text)' }}>Workflows</Link>. {welcome.length ? welcome.map((f: any) => `“${f.name}” is on “${STATUS_LABEL[f.status as FlowStatus]}”`).join(', ') + '.' : 'No workflow starts with a new lead yet, so nobody is messaged.'} What you offer is set in <Link href="/settings?s=offer" style={{ color: 'var(--w-green-text)' }}>Settings &gt; Offer</Link>.
+          </div>
         </div>
       </Part>
 
@@ -163,8 +165,8 @@ export function SetupTab() {
           right={!c.has_email_key || !c.email_address ? <Pill>Not connected</Pill> : c.email_enabled ? <Pill tone="green">On</Pill> : <Pill tone="amber">Off</Pill>}
         />
         <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))' }}>
-          <Input label="Sender address" type="email" placeholder="ventas@b2b.doncabellopro.com" {...field('email_address')} />
-          <Input label="Sender name" placeholder="Don Cabello" {...field('email_from_name')} />
+          <Input label="Sender address" type="email" placeholder="sales@mail.yourshop.com" {...field('email_address')} />
+          <Input label="Sender name" placeholder="Your business name" {...field('email_from_name')} />
           <Input label="Resend API key" type="password" autoComplete="off" placeholder={c.has_email_key ? 'Saved — paste a new one to replace it' : 're_…'} {...field('email_api_key')} hint="Full access: a send-only key cannot read the answers" />
           <Input label="Resend signing secret" type="password" autoComplete="off" placeholder={c.has_email_secret ? 'Saved — paste a new one to replace it' : 'whsec_…'} {...field('email_webhook_secret')} />
         </div>
@@ -184,7 +186,7 @@ export function SetupTab() {
         </div>
         <div className="mt-4 flex flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--w-border)' }}>
           {toggle('email_enabled', 'Use email', 'The team reads and writes from the Email inbox', !hasEmail && 'First save the sender address and the Resend key above')}
-          {toggle('email_fallback_enabled', 'Send by email when WhatsApp fails', 'The same message, once. Leads without a valid phone number get the whole flow by email', !c.email_enabled && 'First switch on “Use email”')}
+          {toggle('email_fallback_enabled', 'Send by email when WhatsApp fails', 'The same message, once. Leads without a valid phone number get every message by email', !c.email_enabled && 'First switch on “Use email”')}
         </div>
       </Part>
 
@@ -266,7 +268,7 @@ function FlowStats({ stats }: { stats: any }) {
   const share = (n: number, total: number) => (total ? ` (${Math.round((n / total) * 100)}%)` : '')
   return (
     <Card>
-      <CardTitle title="Flow messages, last 7 days" />
+      <CardTitle title="Automatic messages, last 7 days" />
       <Table minWidth={460}>
         <thead>
           <tr><Th>Channel</Th><Th align="right">Sent</Th><Th align="right">Delivered</Th><Th align="right">Read</Th><Th align="right">Not delivered</Th></tr>

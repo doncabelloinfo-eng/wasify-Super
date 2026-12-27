@@ -208,7 +208,7 @@ function TemplatesScreen() {
                 )}
               </div>
 
-              {t.status === 'REJECTED' && t.rejected_reason && (
+              {t.status === 'REJECTED' && t.rejected_reason && t.rejected_reason !== 'NONE' && (
                 <div
                   className="mt-2 rounded-lg px-2.5 py-1.5 text-[11.5px]"
                   style={{ background: 'var(--w-errortint)', color: 'var(--w-error-text)' }}
@@ -698,7 +698,7 @@ function TemplateBuilder({
           <div className="mt-3 text-[11.5px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
             Saving stores a local draft. <b>Submit to Meta</b> sends it for review — approval usually takes
             minutes but can take up to 24 hours. Only <b>Approved</b> templates can be sent from the inbox,
-            broadcasts or flows.
+            broadcasts or workflows.
           </div>
         </div>
       </div>

@@ -2,7 +2,11 @@
 
 import { useEffect, useState } from 'react'
 import { Button, Input, Modal, Skeleton, useToast } from '@/components/ui'
-import { CLOSED_STAGES, baseKind, messageFor, messageVars, renderMessage, stageDef, stageIndex, stageMessages, trackingLink, type StageKey } from '@/lib/b2b/facts'
+import { CLOSED_STAGES, baseKind, stageDef, stageIndex, trackingLink, type StageKey } from '@/lib/b2b/facts'
+import { kitRule } from '@/lib/b2b/offer'
+import { library, wordsOf } from '@/lib/workflows/message'
+import { isMessage, preview, startsAtStage, type Facts, type Flow, type FlowNode } from '@/lib/workflows/model'
+import { valuesFor } from '@/lib/workflows/vars'
 
 /**
  * The question before a lead changes stage: what the customer will get, word
@@ -43,19 +47,13 @@ export function MoveBox({ leadId, to, data: given, onClose, onMoved }: {
   const closing = CLOSED_STAGES.includes(to)
   const link = trackingLink(tracking)
   const needsKit = to === 'kit_enviado'
-  const blocked = !needsKit || !lead ? '' : lead.segment === 'DIS' ? 'Distributors get no kit.' : lead.segment === 'TIE' ? 'A shop gets the kit inside its first order, never as a parcel of its own.' : !lead.verified_at ? 'Verify the business first. A kit never goes out before that.' : ''
+  const rule = data ? kitRule(data.offer, lead.segment) : null
+  const blocked = !needsKit || !lead ? '' : rule === 'none' ? 'This type of business gets no free kit. You can change that in Settings, Offer.' : rule === 'with_first_order' ? 'This type of business gets the kit inside its first order, never as a parcel of its own.' : !lead.verified_at ? 'Verify the business first. A kit never goes out before that.' : ''
 
   const silentAnyway = lead?.is_test ? 'This is a test lead: nobody is messaged.' : contact?.opt_in_status === 'opted_out' ? 'They said STOP, so nothing is sent.'
     : lead?.source === 'meta_form' && !lead.consent ? 'The form gave no permission for WhatsApp and email. Nothing is sent unless they write to you first.' : ''
-  const messages = lead && !silentAnyway
-    ? stageMessages({ ...lead, tracking_url: needsKit ? link : lead.tracking_url }, to)
-        .filter((m) => !data.jobs.some((j: any) => baseKind(j.kind) === m.kind))
-        .map((m) => {
-          const def = messageFor(m.kind, lead.segment)!
-          return { ...m, text: renderMessage(def.body, messageVars(def, { ...lead, tracking_url: needsKit ? link : lead.tracking_url }, contact?.name)) }
-        })
-    : []
-  const goesOut = messages.length > 0 && data.followups_enabled
+  const messages = lead && !silentAnyway && data.facts ? messagesAt(to, data, needsKit ? link ?? '' : lead.tracking_url) : []
+  const goesOut = messages.some((m) => m.live && !m.minutes)
   const waiting = data?.jobs.filter((j: any) => j.text && ['held', 'pending'].includes(j.status)).length ?? 0
 
   const warnings = !lead ? [] : [
@@ -110,9 +108,9 @@ export function MoveBox({ leadId, to, data: given, onClose, onMoved }: {
             />
           )}
           {!blocked && (messages.length ? messages.map((m) => (
-            <div key={m.kind} className="rounded-lg px-3 py-2.5" style={{ background: 'var(--w-canvas)' }}>
+            <div key={`${m.flow}${m.key}`} className="rounded-lg px-3 py-2.5" style={{ background: 'var(--w-canvas)' }}>
               <div className="mb-1 text-[12px] font-semibold" style={{ color: 'var(--w-muted)' }}>
-                {contact?.phone ? 'WhatsApp' : 'Email'}, {!data.followups_enabled ? 'when you press Send now in the lead' : m.days ? `in ${m.days} days` : 'now, between 09:00 and 20:00 in Spain'}
+                {contact?.phone && !m.email ? 'WhatsApp' : 'Email'}, {later(m.minutes)}{m.nudge ? ', if they have not answered' : ''}{m.live ? '' : ' (waits in the lead until you press Send now)'}
               </div>
               <div lang="es">{m.text}</div>
             </div>
@@ -121,6 +119,29 @@ export function MoveBox({ leadId, to, data: given, onClose, onMoved }: {
       )}
     </Modal>
   )
+}
+
+/** Every message the workflows would send for this stage, word for word. */
+function messagesAt(to: StageKey, data: any, tracking: string | null) {
+  const { lead, jobs } = data
+  const facts: Facts = { ...data.facts, stage: to, tracking: !!tracking }
+  const texts = library(data.templates)
+  const values = valuesFor({ ...lead, tracking_url: tracking }, lead.contacts?.name, data.offer)
+  const sent = new Set(jobs.map((j: any) => baseKind(j.kind)))
+  return (data.flows as Flow[]).filter((f) => startsAtStage(f, to, facts)).flatMap((f) =>
+    preview(f, facts)
+      .filter(({ node }: { node: FlowNode }) => isMessage(node.type) && !(node.config.key && sent.has(node.config.key)))
+      .map(({ node, minutes }) => ({
+        flow: f.id, key: node.key, minutes, live: f.status === 'active', email: node.type === 'email', nudge: !!node.config.nudge,
+        text: wordsOf(node, texts, values)?.text ?? '',
+      }))
+  )
+}
+
+const later = (minutes: number) => {
+  if (!minutes) return 'now, between 09:00 and 20:00 in Spain'
+  const [n, unit] = minutes >= 1440 ? [Math.round(minutes / 1440), 'day'] : minutes >= 60 ? [Math.round(minutes / 60), 'hour'] : [minutes, 'minute']
+  return `in ${n} ${unit}${n === 1 ? '' : 's'}`
 }
 
 const Note = ({ children }: { children: React.ReactNode }) => (

@@ -329,7 +329,7 @@ Without the right header the endpoint returns `401` and nothing runs — but the
 `401` body names the header it expected, so you are never guessing.
 
 This job drives: COD reminders and no-reply cancellations, cart-recovery
-reminders, automation waits, flow delays, queued broadcasts, snooze wake-ups.
+reminders, automation waits, workflow waits, queued broadcasts, snooze wake-ups.
 
 ### Job 2 — Wasify daily
 

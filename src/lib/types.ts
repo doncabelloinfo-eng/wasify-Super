@@ -25,8 +25,6 @@ export type RecoveryStatus =
   | 'active' | 'done' | 'completed_order'
   | 'skipped_no_phone' | 'suppressed_cooldown' | 'opted_out' | 'failed'
 
-export type FlowStatus = 'draft' | 'active' | 'paused' | 'archived'
-export type FlowRunStatus = 'active' | 'completed' | 'failed' | 'paused' | 'abandoned'
 
 export interface Profile {
   id: string
@@ -129,6 +127,8 @@ export interface MessageTemplate {
   category: TemplateCategory
   status: TemplateStatus
   rejected_reason: string | null
+  /** What {{1}}, {{2}}… stand for, in order. */
+  vars?: string[]
   quality_score: string | null
   header_type: string | null
   header_text: string | null
@@ -259,54 +259,6 @@ export interface Deal {
   position: number
   stage_entered_at: string
   created_at: string
-}
-
-/* ------------------------------ flows -------------------------------- */
-
-export interface Flow {
-  id: string
-  user_id: string
-  name: string
-  description: string | null
-  status: FlowStatus
-  trigger_type: string
-  trigger_config: Record<string, unknown>
-  version: number
-  entered_count: number
-  completed_count: number
-  revenue: number
-  cost: number
-  updated_at: string
-}
-
-export interface FlowNode {
-  id: string
-  user_id: string
-  flow_id: string
-  node_key: string
-  position: number
-  node_type: 'message' | 'template' | 'buttons' | 'list' | 'condition' | 'delay' | 'tag' | 'assign' | 'webhook' | 'end'
-  config: FlowNodeConfig
-}
-
-export interface FlowNodeConfig {
-  body?: string
-  template_name?: string
-  template_language?: string
-  header?: string
-  footer?: string
-  buttons?: Array<{ id: string; title: string; next?: string }>
-  delay_minutes?: number
-  tag_id?: string
-  agent_id?: string
-  field?: string
-  operator?: SegmentOperator
-  value?: string
-  next?: string
-  next_if_true?: string
-  next_if_false?: string
-  url?: string
-  [k: string]: unknown
 }
 
 /* ------------------------------ agents ------------------------------- */

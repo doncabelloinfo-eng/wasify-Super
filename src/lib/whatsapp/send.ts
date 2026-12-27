@@ -102,7 +102,8 @@ function buildBody(to: string, payload: SendPayload): Record<string, unknown> {
 
 export type SendResult =
   | { ok: true; wamid: string; usedPhone: string }
-  | { ok: false; error: string; code?: number; details?: unknown }
+  /** `unsure`: it may have been sent. Never try again by itself. */
+  | { ok: false; error: string; code?: number; details?: unknown; unsure?: boolean }
 
 /**
  * Send one WhatsApp message for a tenant.
@@ -129,7 +130,7 @@ export async function sendWhatsApp(userId: string, to: string, payload: SendPayl
 
     if (res.ok) {
       const wamid = res.data?.messages?.[0]?.id
-      if (!wamid) return { ok: false, error: 'Meta accepted the request but returned no message id' }
+      if (!wamid) return { ok: false, error: 'Meta accepted the request but returned no message id', unsure: true }
       return { ok: true, wamid, usedPhone: candidate }
     }
 
@@ -142,6 +143,7 @@ export async function sendWhatsApp(userId: string, to: string, payload: SendPayl
     error: last?.ok === false ? last.error.message : 'Unknown error sending message',
     code: last?.ok === false ? last.error.code : undefined,
     details: last?.ok === false ? last.error.details : undefined,
+    unsure: last?.ok === false ? last.error.unsure : undefined,
   }
 }
 

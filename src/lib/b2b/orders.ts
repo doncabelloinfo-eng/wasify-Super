@@ -3,9 +3,10 @@ import { cleanEmail } from '@/lib/email/text'
 import { isValidPhone, sanitizePhone } from '@/lib/phone'
 import { adminGraphql, getShopifyConfig } from '@/lib/shopify/admin'
 import { getB2bConfig } from './config'
+import { leadNews, stopEntry } from '@/lib/workflows/engine'
 import { stageIndex } from './facts'
-import { cancelReorder, enqueueJob } from './jobs'
 import { attachDeal } from './leads'
+import { kitRule, offerOf } from './offer'
 import { companyExternalId } from './shopify'
 import { accountApproved, moveLead } from './stages'
 
@@ -16,7 +17,6 @@ import { accountApproved, moveLead } from './stages'
  * nothing about it is kept, so this runs even with consumer import off.
  */
 
-const REORDER_DAYS = 30
 const customerGid = (id: unknown) => (id == null ? null : String(id).startsWith('gid://') ? String(id) : `gid://shopify/Customer/${id}`)
 
 /** The lead of a Shopify customer: the open one, else the newest. */
@@ -51,8 +51,7 @@ export async function handleB2bOrder(db: any, userId: string, order: any): Promi
   if (error) throw new Error(`b2b order: ${error.message}`)
 
   if (row.cancelled_at) {
-    await db.from('b2b_jobs').update({ status: 'cancelled', last_error: 'order cancelled' })
-      .eq('lead_id', lead.id).in('status', ['held', 'pending']).like('kind', `%M10:${id}`)
+    await stopEntry(db, lead.id, id, 'the order was cancelled')
     return true
   }
   // 0 € is the free kit. An unpaid order becomes one when the money is in.
@@ -69,15 +68,13 @@ export async function handleB2bOrder(db: any, userId: string, order: any): Promi
     await db.from('deals').update({ value }).eq('id', lead.deal_id).eq('user_id', userId)
   }
   const who = lead.business_name || 'A B2B lead'
-  const kit = lead.segment === 'TIE' && orders.length === 1 ? `. Put their free kit in this parcel${lead.kit_products?.length ? `: ${lead.kit_products.join(', ')}` : ''}` : ''
+  const offer = offerOf(await getB2bConfig(db, userId))
+  const kit = kitRule(offer, lead.segment) === 'with_first_order' && orders.length === 1 ? `. Put their free kit in this parcel${lead.kit_products?.length ? `: ${lead.kit_products.join(', ')}` : ''}` : ''
   await notify(db, userId, 'success', `${who} ${orders.length === 1 ? 'placed their first order' : `ordered again (${orders.length} orders)`}: ${total.toFixed(2)} ${order.currency ?? 'EUR'}${kit}`, `/leads?id=${lead.id}`)
 
   const to = orders.length >= 2 ? 'activo' : 'primer_pedido'
   if (lead.closed_at || stageIndex(lead.stage) < stageIndex(to)) await moveLead(db, userId, lead, to)
-
-  const config = await getB2bConfig(db, userId)
-  await cancelReorder(db, lead.id, 'they ordered again')
-  await enqueueJob(db, lead, `M10:${id}`, { runAfter: new Date(Date.now() + REORDER_DAYS * 86_400_000), held: !config.followups_enabled })
+  await leadNews(db, lead, { type: 'order_paid', id })
   return true
 }
 

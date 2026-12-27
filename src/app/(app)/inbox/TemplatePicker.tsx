@@ -33,7 +33,7 @@ export function TemplatePickerModal({
     }
   }, [open])
 
-  const fieldsOf = (t: MessageTemplate) => templateFields(t.name, conversation?.lead ?? null, conversation?.contacts?.name)
+  const fieldsOf = (t: MessageTemplate) => templateFields(t, conversation?.lead ?? null, conversation?.contacts?.name)
   const fields = picked ? fieldsOf(picked) : null
   const varCount = picked ? countVariables(picked.body_text ?? '') : 0
   const hasImageHeader = ((picked as any)?.header_type ?? 'none') === 'image'

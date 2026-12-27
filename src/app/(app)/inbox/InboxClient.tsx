@@ -495,7 +495,7 @@ export function InboxClient({
                   : search || filter !== 'All'
                   ? 'No conversations match this filter.'
                   : byEmail
-                    ? 'No emails yet. Emails you send or receive appear here, including the ones a flow sends.'
+                    ? 'No emails yet. Emails you send or receive appear here, including the ones a workflow sends.'
                     : 'No conversations yet. They appear here the moment someone messages your WhatsApp number.'}
               </div>
             )}

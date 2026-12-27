@@ -3,7 +3,8 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 import { Button, ErrorState, Input, Modal, Pill, Select, Skeleton, dateTime, money, useAsk, useToast, type PillTone } from '@/components/ui'
-import { LEAD_SOURCE, OFFER, SEGMENT_LABEL, STAGES, STAGE_TONE, isEmailKind, kindTitle, stageDef, stageIndex, trackingLink, type StageKey } from '@/lib/b2b/facts'
+import { LEAD_SOURCE, SEGMENT_LABEL, STAGES, STAGE_TONE, isEmailKind, kindLabel, stageDef, stageIndex, trackingLink, type StageKey } from '@/lib/b2b/facts'
+import { kitRule } from '@/lib/b2b/offer'
 import { mediaSrc } from '@/lib/whatsapp/media-ref'
 import { formatPhone } from '@/lib/phone'
 import { MoveBox } from './MoveBox'
@@ -103,6 +104,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
   const contact = lead?.contacts
   const proof = lead && (!!lead.verification_note || data.media.length > 0)
   const link = trackingLink(tracking)
+  const typed = data ? kitRule(data.offer, (form.segment || null) as any) : null
   /** The automatic account request, while it is not done. */
   const request = !lead?.shopify_company_id && data?.jobs.find((j: any) => j.kind === 'SHOPIFY_REQUEST' && ['pending', 'running', 'failed'].includes(j.status))
   const title = lead ? lead.business_name || contact?.name || 'Lead' : 'Lead'
@@ -151,7 +153,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
               <Select className="w-[210px]" aria-label="Stage" value={lead.stage} disabled={!!busy} onChange={(e) => startMove(e.target.value as StageKey)}>
                 {STAGES.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
               </Select>
-              {lead.segment !== 'DIS' && lead.segment !== 'TIE' && lead.verified_at && stageIndex(lead.stage) < stageIndex('kit_enviado') && (
+              {[null, 'without_order'].includes(kitRule(data.offer, lead.segment)) && lead.verified_at && stageIndex(lead.stage) < stageIndex('kit_enviado') && (
                 <Button variant="primary" disabled={!!busy} onClick={() => startMove('kit_enviado')}>Kit sent…</Button>
               )}
             </div>
@@ -174,7 +176,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
               {data.jobs.filter((j: any) => j.text).map((j: any) => (
                 <div key={j.id} className="rounded-lg border px-3 py-2.5" style={{ borderColor: 'var(--w-border)' }}>
                   <div className="flex flex-wrap items-center gap-2">
-                    <b>{kindTitle(j.kind)}</b>
+                    <b>{j.title ?? kindLabel(j.kind)}</b>
                     <Pill tone={isEmailKind(j.kind) ? 'blue' : 'gray'}>{isEmailKind(j.kind) ? 'Email' : 'WhatsApp'}</Pill>
                     <Pill tone={JOB_TONE[j.status]}>{JOB_LABEL[j.status]}</Pill>
                     <span className="text-[12px]" style={{ color: 'var(--w-muted)' }}>{dateTime(j.status === 'done' || j.status === 'cancelled' ? j.updated_at : j.run_after)}</span>
@@ -186,6 +188,7 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
                     )}
                   </div>
                   <div lang="es" className="mt-1.5 leading-relaxed" style={{ color: 'var(--w-muted)' }}>{j.text}</div>
+                  {j.flow && <Link href={`/flows/${j.flow.id}`} className="mt-1 inline-block text-[12px] no-underline" style={{ color: 'var(--w-green-text)' }}>From “{j.flow.name}” ›</Link>}
                   {j.last_error && <div className="mt-1 text-[12px]" style={{ color: j.status === 'failed' ? 'var(--w-error-text)' : 'var(--w-muted)' }}>{j.last_error}</div>}
                 </div>
               ))}
@@ -210,8 +213,8 @@ export function LeadPanel({ id, onClose, onChanged }: { id: string; onClose: () 
                 </>
               )}
             </div>
-            {form.segment !== 'DIS' && <label className="mt-3 block">
-              <span className="mb-1.5 block text-[12.5px] font-medium">Kit products, one per line (up to {OFFER.kitItems}){form.segment === 'TIE' && '. For a shop they go inside the first order'}</span>
+            {typed !== 'none' && <label className="mt-3 block">
+              <span className="mb-1.5 block text-[12.5px] font-medium">Kit products, one per line (up to {data.offer.kitItems}){typed === 'with_first_order' && '. They go inside the first order'}</span>
               <textarea rows={3} lang="es" spellCheck={false} value={kit} onChange={(e) => setKit(e.target.value)} className="w-full resize-y rounded-lg border px-3 py-2 text-[13px] outline-none" style={{ background: 'var(--w-card)', borderColor: 'var(--w-border)' }} />
             </label>}
             <div className="mt-2.5 flex flex-wrap gap-2">

@@ -39,6 +39,8 @@
   --w-skel-a: #e5e7eb;
   --w-skel-b: #d1d5db;
   --w-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --w-flow-line: #b6bfcc;
+  --w-flow-dot: #d5dbe3;
 }
 
 html[data-dark] {
@@ -67,6 +69,8 @@ html[data-dark] {
   --w-skel-a: #334155;
   --w-skel-b: #475569;
   --w-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --w-flow-line: #56657c;
+  --w-flow-dot: #263449;
 }
 
 /* Expose the tokens to Tailwind v4 utilities (bg-canvas, text-muted, …) */

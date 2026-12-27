@@ -6,12 +6,14 @@ import { replySubject } from '@/lib/email/text'
 import { mediaPath, MEDIA_BUCKET } from '@/lib/whatsapp/media-ref'
 import { sendWhatsApp } from '@/lib/whatsapp/send'
 import { canSendFreeText } from '@/lib/window'
+import { getB2bConfig } from '@/lib/b2b/config'
 import { HANDOFF_LINE, openHandoff } from '@/lib/b2b/handoff'
 import { leadForContact } from '@/lib/b2b/leads'
+import { DEFAULT_OFFER, offerOf } from '@/lib/b2b/offer'
 import { moveLead } from '@/lib/b2b/stages'
 import { checkReply } from './guard'
 import { conversationBrief, systemPrompt, type HistoryMessage } from './prompt'
-import { runTool, TOOLS, type ToolState } from './tools'
+import { runTool, toolsFor, type ToolState } from './tools'
 
 /**
  * The Claude agent: reads the whole chat, answers the new messages.
@@ -137,8 +139,9 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
   const live = channel === 'whatsapp' && (mode === 'full' || (mode === 'first_contact' && early))
   const who = lead?.business_name || contact.name || (contact.phone ? `+${contact.phone}` : contact.email)
 
+  const offer = offerOf(await getB2bConfig(db, userId))
   const state: ToolState = {
-    db, userId, contact, lead, conversationId, channel, amounts: [], handoff: null, optedOut: false, used: [],
+    db, userId, offer, contact, lead, conversationId, channel, amounts: [], handoff: null, optedOut: false, used: [],
     mediaRefs: fresh.map((m) => m.media_url).filter((r): r is string => !!mediaPath(r)),
   }
   const log = { user_id: userId, conversation_id: conversationId, contact_id: contact.id, trigger_message_id: messageId, model: agentModel(), channel }
@@ -170,14 +173,14 @@ async function answer(db: any, run: { userId: string; conversationId: string; me
   const { data: faqs } = await db.from('chatbot_faqs').select('question, answer').eq('user_id', userId).eq('is_active', true).order('question')
   const introduced = messages.some((m) => m.sender_type !== 'customer' && /asistente virtual/i.test(m.content ?? ''))
   const brief = conversationBrief({
-    contact, lead, history, fresh, channel, olderMessages: Math.max(0, (total ?? 0) - HISTORY_LIMIT), now: new Date(),
+    contact, lead, history, fresh, channel, brand: offer.brand, olderMessages: Math.max(0, (total ?? 0) - HISTORY_LIMIT), now: new Date(),
   })
 
   const usage: Usage = { input_tokens: 0, output_tokens: 0, cached_tokens: 0 }
   let body: string
   try {
     const result = await converse({
-      system: systemPrompt({ persona: config.ai_persona, faqs: faqs ?? [] }),
+      system: systemPrompt({ offer, persona: config.ai_persona, faqs: faqs ?? [] }),
       content: [...images, { type: 'text', text: brief }],
       state, introduced, usage,
     })
@@ -283,7 +286,7 @@ export async function sendReply(
     const mailed = await sendEmail(db, userId, {
       // Back to the address they wrote from, which may not be the one we have saved.
       contact: { id: contact.id, email: trigger?.email_meta?.from ?? contact.email }, conversationId, senderType,
-      subject: replySubject(trigger?.email_subject) || 'Don Cabello', text: body, idempotencyKey: `draft:${email.replyId}`,
+      subject: replySubject(trigger?.email_subject) || offerOf(await getB2bConfig(db, userId)).brand, text: body, idempotencyKey: `draft:${email.replyId}`,
       automation: senderType === 'bot' ? 'ai' : null,
     })
     return mailed.ok ? { ok: true, id: mailed.message?.id ?? null } : { ok: false, id: null, error: mailed.error }
@@ -328,7 +331,7 @@ export async function converse(input: {
       // Same bytes for every contact, so from the second chat on it is read
       // from the cache at a fraction of the price.
       system: [{ type: 'text', text: input.system, cache_control: { type: 'ephemeral' } }],
-      tools: TOOLS,
+      tools: toolsFor((state.offer ?? DEFAULT_OFFER).teamLanguage),
       messages,
     })
     usage.input_tokens += res.usage.input_tokens + (res.usage.cache_creation_input_tokens ?? 0)
@@ -351,7 +354,7 @@ export async function converse(input: {
     if (res.stop_reason !== 'end_turn') return { ok: false, text: '', error: `Claude stopped with ${res.stop_reason}` }
 
     const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim()
-    const problems = checkReply({ text, segment: state.lead?.segment ?? null, toolAmounts: state.amounts, introduced: input.introduced })
+    const problems = checkReply({ text, segment: state.lead?.segment ?? null, toolAmounts: state.amounts, introduced: input.introduced, offer: state.offer })
     if (!problems.length) return { ok: true, text }
     if (corrected || !res.content.length) return { ok: false, text, error: problems.join('; ') }
 

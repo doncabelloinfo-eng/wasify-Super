@@ -1,7 +1,9 @@
 import { notify } from '@/lib/contacts'
-import { STAGES, PIPELINE_NAME, stageDef, stageIndex, stageMessages, type StageKey } from './facts'
-import { cancelJobs, enqueueJob } from './jobs'
+import { leadNews, stopLead } from '@/lib/workflows/engine'
+import { CLOSED_STAGES, STAGES, PIPELINE_NAME, stageDef, stageIndex, type StageKey } from './facts'
+import { enqueueJob } from './jobs'
 import { getB2bConfig } from './config'
+import { kitRule, offerOf } from './offer'
 
 /** The B2B pipeline, created on first use. Returns stage ids by key. */
 export async function ensureB2bPipeline(
@@ -53,17 +55,18 @@ export type MoveResult = { moved: boolean; from: StageKey; to: StageKey }
  * Move a lead, and everything that follows from it.
  *
  * The one place a stage changes: the leads screen, a card dragged on the
- * pipeline board, the follow-up sequence and the agent all come through here,
+ * pipeline board, the workflows and the agent all come through here,
  * so an event can never be sent from one door and forgotten at another.
  *
  * `silent`: a person chose to move it without the message of that stage.
+ * `run`: the workflow that moves it. Its own step must not stop it.
  */
-export async function moveLead(db: any, userId: string, lead: any, to: StageKey, opts: { silent?: boolean } = {}): Promise<MoveResult> {
+export async function moveLead(db: any, userId: string, lead: any, to: StageKey, opts: { silent?: boolean; run?: string } = {}): Promise<MoveResult> {
   const from = lead.stage as StageKey
   if (from === to) return { moved: false, from, to }
 
   const now = new Date().toISOString()
-  const closing = to === 'no_cualificado' || to === 'sin_respuesta'
+  const closing = CLOSED_STAGES.includes(to)
 
   const patch: Record<string, unknown> = { stage: to, stage_at: now, closed_at: closing ? now : null }
   if (to === 'verificado') {
@@ -94,40 +97,21 @@ export async function moveLead(db: any, userId: string, lead: any, to: StageKey,
       .eq('user_id', userId)
   }
 
-  await afterMove(db, userId, lead, to, !!opts.silent)
+  await afterMove(db, userId, lead, to, opts)
   return { moved: true, from, to }
 }
 
-const DAY = 86_400_000
-
-async function afterMove(db: any, userId: string, lead: any, to: StageKey, silent: boolean) {
+async function afterMove(db: any, userId: string, lead: any, to: StageKey, opts: { silent?: boolean; run?: string }) {
   const config = await getB2bConfig(db, userId)
-
   if (config.capi_enabled && lead.meta_lead_id && !lead.is_test) await enqueueJob(db, lead, `CAPI:${to}`)
-
-  if (to === 'no_cualificado' || to === 'sin_respuesta') {
-    await cancelJobs(db, lead.id, 'lead closed', { messagesOnly: true })
-    return
-  }
-  if (to !== 'nuevo' && to !== 'contactado') await cancelJobs(db, lead.id, `moved to ${stageDef(to).name}`, { nudgesOnly: true })
-
-  // Held or late messages must not announce what is already behind them.
-  const past = ['kit_enviado', 'kit_recibido'].filter((s) => stageIndex(to) >= stageIndex(s as StageKey)).length
-  if (past) await cancelJobs(db, lead.id, `already at ${stageDef(to).name}`, { kinds: ['M4', 'M5'].slice(0, past) })
+  if (CLOSED_STAGES.includes(to)) return stopLead(db, lead.id, 'lead closed', opts.run)
 
   if (to === 'verificado' && config.shopify_sync_enabled) await enqueueJob(db, lead, 'SHOPIFY_CUSTOMER')
   // They have the kit and asked for an account: what is missing is our own yes.
-  if (to === 'kit_recibido' && lead.segment !== 'DIS' && lead.shopify_company_id && !lead.account_active_at) {
+  if (to === 'kit_recibido' && kitRule(offerOf(config), lead.segment) !== 'none' && lead.shopify_company_id && !lead.account_active_at) {
     await notify(db, userId, 'warning', `${lead.business_name || 'A B2B lead'} has the kit. Approve their company in Shopify and they get the first-order offer.`, `/leads?id=${lead.id}`)
   }
-  if (to === 'cuenta') await cancelJobs(db, lead.id, 'account already open', { kinds: ['M7'] })
-  if (to === 'primer_pedido' || to === 'activo') {
-    await cancelJobs(db, lead.id, 'they already order', { kinds: ['M6', 'M7', 'M9'] })
-  }
-  if (silent) return
-  for (const m of stageMessages(lead, to)) {
-    await enqueueJob(db, lead, m.kind, { runAfter: m.days ? new Date(Date.now() + m.days * DAY) : undefined, held: !config.followups_enabled })
-  }
+  await leadNews(db, lead, { type: 'stage', stage: to }, opts)
 }
 
 /**
@@ -143,18 +127,14 @@ export async function accountApproved(db: any, userId: string, lead: any): Promi
   lead.account_active_at = now
 
   // Nobody approves a company they have not checked, so this is the check too.
-  // A shop orders right away, so M9 says it all and M4 would only repeat it.
-  const shop = lead.segment === 'TIE'
-  if (!lead.verified_at) await moveLead(db, userId, lead, 'verificado', { silent: shop })
-  await cancelJobs(db, lead.id, 'account already open', { kinds: shop ? ['M4', 'M7'] : ['M7'] })
+  if (!lead.verified_at) await moveLead(db, userId, lead, 'verificado')
+  await leadNews(db, lead, { type: 'account_open' })
 
-  const config = await getB2bConfig(db, userId)
-  // Before the kit has arrived the next message is about the kit, and M9
-  // follows a week after it. Distributors get no kit, and a shop gets it
-  // inside its first order: neither has a parcel to wait for.
-  const kitDone = lead.stage === 'kit_recibido' || lead.stage === 'cuenta'
-  if (kitDone || ((shop || lead.segment === 'DIS') && stageIndex(lead.stage) < stageIndex('primer_pedido'))) {
-    await enqueueJob(db, lead, 'M9', { held: !config.followups_enabled })
+  // Where a kit travels on its own, its arrival comes first. Who gets it
+  // inside the first order, or gets none, has no parcel to wait for.
+  const rule = kitRule(offerOf(await getB2bConfig(db, userId)), lead.segment)
+  const nothingToWaitFor = rule === 'with_first_order' || rule === 'none'
+  if (lead.stage === 'kit_recibido' || (nothingToWaitFor && stageIndex(lead.stage) < stageIndex('cuenta'))) {
     await moveLead(db, userId, lead, 'cuenta')
   }
   await notify(db, userId, 'success', `${lead.business_name || 'A B2B lead'}: wholesale account active in Shopify.`, `/leads?id=${lead.id}`)

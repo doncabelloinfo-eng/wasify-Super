@@ -25,7 +25,11 @@ export type WhatsAppConfig = {
 
 export type GraphResult<T = any> =
   | { ok: true; data: T }
-  | { ok: false; error: { message: string; code?: number; subcode?: number; details?: any } }
+  /** `unsure`: Meta may have done it, we just never heard back. */
+  | { ok: false; error: { message: string; code?: number; subcode?: number; details?: any; unsure?: boolean } }
+
+/** The connection was never made, so nothing can have arrived at Meta. */
+const NEVER_LEFT = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']
 
 /**
  * Every Graph call funnels through here so error shapes are consistent and
@@ -54,7 +58,7 @@ export async function graphFetch<T = any>(
       cache: 'no-store',
     })
   } catch (e: any) {
-    return { ok: false, error: { message: `Network error calling Meta: ${e?.message ?? e}` } }
+    return { ok: false, error: { message: `Network error calling Meta: ${e?.message ?? e}`, unsure: !NEVER_LEFT.includes(e?.cause?.code ?? e?.code) } }
   }
 
   const text = await res.text()

@@ -126,7 +126,7 @@ export function MetaCard({ checks, testing, onChanged, onTest }: { checks: Check
 
       <Guide title={app.has_token ? 'Change the token, the number or the Page' : 'Set up, step by step'} open={!app.has_token}>
         <Step n={1} title="Prepare the app at Meta">
-          <p className="m-0">developers.facebook.com, an app inside Don Cabello’s business portfolio. Under Use cases it needs WhatsApp, the lead ads and Pages use case, and the Marketing API, with these permissions:</p>
+          <p className="m-0">developers.facebook.com, an app inside your own business portfolio. Under Use cases it needs WhatsApp, the lead ads and Pages use case, and the Marketing API, with these permissions:</p>
           <CopyField label="Permissions" value={Object.keys(META_PERMISSIONS).join(', ')} />
           <p className="m-0">Then Business settings &gt; System users: choose one, press Assign assets and give it the app, the Page, the WhatsApp account and the dataset. Press Generate token, choose the app, “Never” as end date, and tick the permissions above.</p>
         </Step>

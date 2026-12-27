@@ -1,5 +1,5 @@
 import { LogoMark } from '@/components/icons'
-import { APP_NAME } from '@/lib/brand'
+import { APP_NAME, BUSINESS_NAME } from '@/lib/brand'
 
 const HIGHLIGHTS = [
   ['WhatsApp and email', 'Every chat in one place, also on the phone.'],
@@ -40,7 +40,7 @@ export function AuthShell({
             className="mb-3 text-[34px] font-extrabold leading-[1.15] tracking-[-0.03em] text-white"
             style={{ fontFamily: "'Manrope', sans-serif" }}
           >
-            Don Cabello
+            {BUSINESS_NAME}
             <br />
             B2B desk
           </h1>

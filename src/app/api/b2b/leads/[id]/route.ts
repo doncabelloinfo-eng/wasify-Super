@@ -1,12 +1,16 @@
 import { withAuth, jsonBody, badRequest, notFound } from '@/lib/api'
 import { createServiceClient } from '@/lib/supabase/server'
 import { getB2bConfig } from '@/lib/b2b/config'
-import { isStageKey, messageFor, messageVars, renderMessage, SEGMENT_LABEL, trackingLink, type Segment } from '@/lib/b2b/facts'
+import { isStageKey, SEGMENT_LABEL, trackingLink, type Segment } from '@/lib/b2b/facts'
 import { spanishPostalCode } from '@/lib/b2b/form'
-import { runJob } from '@/lib/b2b/jobs'
+import { runDueJobs, runJob } from '@/lib/b2b/jobs'
 import { refreshZone, setSegment } from '@/lib/b2b/leads'
+import { kitRule, offerOf } from '@/lib/b2b/offer'
 import { requestLeadCompany, syncLeadCustomer } from '@/lib/b2b/shopify'
 import { moveLead } from '@/lib/b2b/stages'
+import { factsOf, messageDone, toFlow } from '@/lib/workflows/engine'
+import { library, nodeOfJob, templateNames, wordsOf } from '@/lib/workflows/message'
+import { valuesFor } from '@/lib/workflows/vars'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -18,9 +22,9 @@ async function detail(supabase: any, id: string) {
   const { data: lead } = await supabase
     .from('b2b_leads').select('*, contacts:contact_id (id, name, phone, email, opt_in_status, chat_summary)').eq('id', id).maybeSingle()
   if (!lead) notFound('Lead not found')
-  const [config, jobs, conversation, media, orders, shop] = await Promise.all([
+  const [config, jobs, conversation, media, orders, shop, rows] = await Promise.all([
     getB2bConfig(supabase, lead.user_id),
-    supabase.from('b2b_jobs').select('id, kind, status, run_after, last_error, updated_at').eq('lead_id', id).order('created_at'),
+    supabase.from('b2b_jobs').select('id, kind, status, run_after, last_error, updated_at, payload').eq('lead_id', id).order('created_at'),
     lead.contact_id ? supabase.from('conversations').select('id').eq('contact_id', lead.contact_id).maybeSingle() : { data: null },
     lead.verification_media?.length
       ? supabase.from('messages').select('id, media_url, content_type').in('media_url', lead.verification_media)
@@ -28,17 +32,31 @@ async function detail(supabase: any, id: string) {
     supabase.from('b2b_orders').select('id, shopify_order_id, order_number, total, currency, paid_at, cancelled_at, shipped_at, tracking_url, ordered_at')
       .eq('lead_id', id).order('ordered_at', { ascending: false }).limit(20),
     supabase.from('shopify_config').select('store_domain').maybeSingle(),
+    supabase.from('flows').select('*, flow_nodes (node_key, node_type, position, config)').order('created_at'),
   ])
+  const offer = offerOf(config)
+  const flows = (rows.data ?? []).map(toFlow)
+  const names = templateNames(flows)
+  const [templates, facts] = await Promise.all([
+    names.length ? supabase.from('message_templates').select('name, status, language, body_text, vars').in('name', names) : { data: [] },
+    lead.contact_id ? factsOf(supabase, lead, lead.contact_id, offer) : null,
+  ])
+  const texts = library(templates.data)
   return {
     lead,
-    followups_enabled: config.followups_enabled,
+    offer, facts,
+    // What the move box needs to say who gets what at the next stage.
+    flows: flows.filter((f: any) => f.status !== 'draft' && f.trigger_type === 'stage').map(({ user_id: _owner, ...f }: any) => f),
+    templates: templates.data ?? [],
     conversation_id: conversation.data?.id ?? null,
     media: media.data ?? [],
     orders: orders.data ?? [],
     admin_url: shop.data?.store_domain ? `https://admin.shopify.com/store/${shop.data.store_domain.replace('.myshopify.com', '')}` : null,
     jobs: (jobs.data ?? []).map((j: any) => {
-      const def = messageFor(j.kind, lead.segment)
-      return { ...j, text: def ? renderMessage(def.body, messageVars(def, lead, lead.contacts?.name)) : null }
+      const node = /^(CAPI:|SHOPIFY)/.test(j.kind) ? null : nodeOfJob(j, flows, lead.segment)
+      const words = node && wordsOf(node, texts, valuesFor(lead, lead.contacts?.name, offer))
+      const flow = flows.find((f: any) => f.id === j.payload?.flow_id)
+      return { ...j, payload: undefined, title: j.payload?.title ?? null, flow: flow ? { id: flow.id, name: flow.name } : null, text: words?.text ?? null }
     }),
   }
 }
@@ -104,8 +122,9 @@ export async function POST(request: Request, { params }: Params) {
       case 'move': {
         if (!isStageKey(body.stage)) badRequest('Unknown stage')
         if (body.stage === 'kit_enviado') {
-          if (lead.segment === 'DIS') badRequest('Distributors get no kit')
-          if (lead.segment === 'TIE') badRequest('A shop gets the kit inside its first order')
+          const rule = kitRule(offerOf(await getB2bConfig(db, userId)), lead.segment)
+          if (rule === 'none') badRequest('This type of business gets no free kit. Change it in Settings, Offer.')
+          if (rule === 'with_first_order') badRequest('This type of business gets the kit inside its first order')
           if (!lead.verified_at) badRequest('Verify the business first — a kit never goes out before that')
           const url = trackingLink(body.tracking_url ?? lead.tracking_url)
           if (!url) badRequest('Paste the tracking link of the kit first')
@@ -113,12 +132,14 @@ export async function POST(request: Request, { params }: Params) {
           lead.tracking_url = url
         }
         await moveLead(db, userId, lead, body.stage as any, { silent: body.silent === true })
+        await runDueJobs(db, { leadId: id })
         break
       }
       case 'cancel': {
         const { data: stopped } = await db.from('b2b_jobs').update({ status: 'cancelled', last_error: 'cancelled by hand' })
-          .eq('id', body.job_id ?? '').eq('lead_id', id).in('status', ['held', 'pending', 'failed']).select('id')
+          .eq('id', body.job_id ?? '').eq('lead_id', id).in('status', ['held', 'pending', 'failed']).select('*')
         if (!stopped?.length) badRequest('That message was already sent or cancelled')
+        await messageDone(db, stopped[0], { sent: false, reason: 'cancelled by hand', why: 'cancelled' })
         break
       }
       case 'send': {
@@ -127,7 +148,8 @@ export async function POST(request: Request, { params }: Params) {
         // Back to pending first: runJob only takes pending rows, so a double
         // click finds nothing the second time.
         const { data: ready } = await db.from('b2b_jobs')
-          .update({ status: 'pending', run_after: new Date().toISOString() })
+          // The yes stays on it, for when it has to wait for the morning or a second try.
+          .update({ status: 'pending', run_after: new Date().toISOString(), ...(job.payload ? { payload: { ...job.payload, ok: true } } : {}) })
           .eq('id', job.id).in('status', ['held', 'pending', 'failed']).select('*')
         if (!ready?.length) badRequest('That message was already sent or cancelled')
         const outcome = await runJob(db, ready[0])

@@ -1,4 +1,5 @@
-import { OFFER, type Segment } from '@/lib/b2b/facts'
+import type { Segment } from '@/lib/b2b/facts'
+import { DEFAULT_OFFER, hostOf, type Offer } from '@/lib/b2b/offer'
 import { normalize } from '@/lib/engines/types'
 
 /**
@@ -16,6 +17,7 @@ export type GuardInput = {
   toolAmounts: number[]
   /** Has the contact already been told they are talking to a virtual assistant? */
   introduced: boolean
+  offer?: Offer
 }
 
 const MAX_CHARS = 900
@@ -23,7 +25,6 @@ const MAX_CHARS = 900
 const FORBIDDEN: Array<[RegExp, string]> = [
   [/\b(no|nunca) (se )?vend(emos|en|e)\b[^.!?]{0,40}\b(online|internet|marketplaces?|amazon|tik ?tok|miravia)\b/, 'dice que la marca no se vende online'],
   [/\bgaranti(a|zamos|zo|zado|zados)\b[^.!?]{0,40}\b(clientes?|ventas?|ingresos|beneficios?)\b/, 'garantiza clientes o ventas'],
-  [/\b30 ?%[^.!?]{0,30}\bprimer pedido\b/, 'da un 30% en el primer pedido'],
   [/\bminimo\b[^.!?]{0,20}\b(3|tres) (unidades|uds|productos)\b/, 'pone un mínimo de 3 unidades'],
   [/25[. ]?000 clientes/, 'usa la cifra antigua de clientes'],
   [/\b(en exclusiva|exclusividad)\b[^.!?]{0,40}\b(garantizad|asegurad|tuya|para ti|confirmad)/, 'promete exclusividad'],
@@ -52,6 +53,7 @@ export function percentagesIn(text: string): number[] {
 /** Reasons this text may not be sent, in Spanish because the model reads them. */
 export function checkReply(input: GuardInput): string[] {
   const { text, segment } = input
+  const offer = input.offer ?? DEFAULT_OFFER
   const problems: string[] = []
   if (!text.trim()) return ['la respuesta está vacía']
   if (text.length > MAX_CHARS) problems.push(`es demasiado larga (${text.length} caracteres; máximo ${MAX_CHARS})`)
@@ -59,26 +61,30 @@ export function checkReply(input: GuardInput): string[] {
   const flat = normalize(text)
   for (const [pattern, why] of FORBIDDEN) if (pattern.test(flat)) problems.push(why)
 
-  const offered = new Set<number>([OFFER.firstOrderDiscount, ...OFFER.ladder.map((l) => l.pct)])
+  const offered = new Set<number>([offer.firstOrderDiscount, ...offer.ladder.map((l) => l.pct)])
+  for (const m of flat.matchAll(/\b(\d{1,3}) ?%[^.!?]{0,30}\bprimer pedido\b/g)) {
+    if (Number(m[1]) !== offer.firstOrderDiscount && !m[0].includes(`${offer.firstOrderDiscount}%`)) problems.push(`da un ${m[1]}% en el primer pedido`)
+  }
   for (const pct of percentagesIn(text)) {
     if (segment === 'DIS') problems.push(`menciona un ${pct}% a un distribuidor; sus condiciones las da una persona`)
     else if (!offered.has(pct)) problems.push(`el ${pct}% no existe en la oferta`)
   }
 
-  const known = [OFFER.kitMaxValue, OFFER.freeShippingFrom, 0, ...input.toolAmounts]
+  const known = [offer.kitMaxValue, offer.freeShippingFrom, 0, ...input.toolAmounts]
   for (const amount of amountsIn(text)) {
     if (!known.some((k) => Math.abs(k - amount) < 0.005)) {
       problems.push(`el importe ${amount} € no viene de search_products ni de la oferta`)
     }
   }
 
+  const ours = [offer.site, offer.accountUrl, offer.mapUrl].filter(Boolean).map(hostOf)
   for (const m of text.matchAll(/(?:https?:\/\/|www\.)([^\s/),]+)/gi)) {
     const host = m[1].toLowerCase().replace(/^www\./, '').replace(/\.$/, '')
-    if (host !== 'doncabellopro.com') problems.push(`el enlace a ${host} no está permitido`)
+    if (!ours.includes(host)) problems.push(`el enlace a ${host} no está permitido`)
   }
 
   if (!input.introduced && !/asistente virtual|virtual assistant/i.test(text)) {
-    problems.push('es el primer mensaje del chat y no dice que eres el asistente virtual de Don Cabello')
+    problems.push(`es el primer mensaje del chat y no dice que eres el asistente virtual de ${offer.brand}`)
   }
   return [...new Set(problems)]
 }

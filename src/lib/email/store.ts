@@ -1,5 +1,6 @@
 import { hmacHex, safeEqual } from '@/lib/crypto'
 import { getB2bConfig, secretOf } from '@/lib/b2b/config'
+import { offerOf } from '@/lib/b2b/offer'
 import { siteUrl } from '@/lib/site-url'
 import { sendViaResend } from './resend'
 import { cleanEmail, replySubject, textToHtml, withoutTags } from './text'
@@ -13,7 +14,7 @@ export async function emailSettings(db: any, userId: string): Promise<EmailSetti
   const config = await getB2bConfig(db, userId)
   const key = secretOf(config.email_api_key)
   if (!config.email_enabled || !key || !config.email_address) return null
-  const name = (config.email_from_name || 'Don Cabello').replace(/["<>\r\n]/g, '').trim()
+  const name = (config.email_from_name || offerOf(config).brand).replace(/["<>\r\n]/g, '').trim()
   return { key, address: config.email_address, from: `${name} <${config.email_address}>` }
 }
 

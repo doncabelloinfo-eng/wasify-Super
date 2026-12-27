@@ -39,6 +39,6 @@ export async function POST(request: Request) {
 }
 
 function page(text: string, status: number, extra = '') {
-  const html = `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Don Cabello</title><style>body{font:16px/1.5 Arial,sans-serif;color:#111827;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center}button{font:inherit;font-weight:700;padding:12px 20px;border:0;border-radius:10px;background:#111827;color:#fff;cursor:pointer}</style><main><p>${text}</p>${extra}</main></html>`
+  const html = `<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Email</title><style>body{font:16px/1.5 Arial,sans-serif;color:#111827;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center}button{font:inherit;font-weight:700;padding:12px 20px;border:0;border-radius:10px;background:#111827;color:#fff;cursor:pointer}</style><main><p>${text}</p>${extra}</main></html>`
   return new NextResponse(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } })
 }

@@ -8,6 +8,7 @@ import {
 } from '@/components/ui'
 import { IconPlus, IconTrash } from '@/components/icons'
 import { PhoneApp } from '@/components/phone/PhoneApp'
+import { OfferForm } from './OfferForm'
 import { formatPhone } from '@/lib/phone'
 
 const EMAIL_WHY: Record<string, string> = {
@@ -22,9 +23,9 @@ const TIMEZONES = [
   'Asia/Dubai', 'Asia/Karachi', 'Asia/Kolkata', 'UTC',
 ]
 
-const SECTIONS = ['Business profile', 'Phone app', 'Business hours', 'Team', 'Quick replies', 'People who said stop', 'Danger zone'] as const
+const SECTIONS = ['Business profile', 'Offer', 'Phone app', 'Business hours', 'Team', 'Quick replies', 'People who said stop', 'Danger zone'] as const
 /** /settings?s=quick opens that part. */
-const LINK: Record<string, (typeof SECTIONS)[number]> = { phone: 'Phone app', quick: 'Quick replies', stop: 'People who said stop' }
+const LINK: Record<string, (typeof SECTIONS)[number]> = { offer: 'Offer', phone: 'Phone app', quick: 'Quick replies', stop: 'People who said stop' }
 /** The parts with fields that wait for the Save button. Everywhere else a change is saved at once. */
 const WITH_SAVE = ['Business profile', 'Business hours']
 
@@ -115,7 +116,7 @@ function SettingsScreen() {
     <Page>
       <PageHeader
         title="Settings"
-        subtitle="Business profile, hours, team and safety lists"
+        subtitle="Business profile, offer, hours, team and safety lists"
         actions={(dirty || WITH_SAVE.includes(section)) && (
           <>
             {dirty && <span className="self-center"><Pill tone="amber">Not saved yet</Pill></span>}
@@ -150,7 +151,9 @@ function SettingsScreen() {
         ))}
       </div>
 
-      {section === 'Phone app' ? (
+      {section === 'Offer' ? (
+        <OfferForm />
+      ) : section === 'Phone app' ? (
         <PhoneApp />
       ) : !data || !form ? (
         <TableSkeleton rows={6} cols={3} />
@@ -530,7 +533,7 @@ function SettingsScreen() {
                 templates, broadcasts with their delivery reports, CSV import history, COD confirmations and cart-recovery tracking.
               </div>
               <div className="mb-4 rounded-lg px-3 py-2 text-[12.5px] leading-relaxed" style={{ background: 'var(--w-card2)' }}>
-                <b>Kept:</b> Shopify data (orders, products, checkouts), flows, automations, AI
+                <b>Kept:</b> Shopify data (orders, products, checkouts), workflows, automations, AI
                 chatbot rules, segment and custom-field definitions, your credentials and settings —
                 and the list of <b>people who said stop</b>: they stay on it, consent does
                 not reset with a new number.
@@ -654,7 +657,7 @@ function WipeModal({ onClose, onDone }: { onClose: () => void; onDone: (summary:
         their reports, import history, COD confirmations and recovery tracking — all gone.
       </div>
       <div className="mb-3 text-[12.5px] leading-relaxed" style={{ color: 'var(--w-muted)' }}>
-        Shopify data, flows, automations, chatbot rules, segment definitions, your settings and the
+        Shopify data, workflows, automations, chatbot rules, segment definitions, your settings and the
         list of people who said stop are kept.
       </div>
 

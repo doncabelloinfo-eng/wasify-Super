@@ -4,7 +4,8 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { splitHistory } from '@/lib/ai/agent'
 import { conversationBrief, transcriptLine } from '@/lib/ai/prompt'
-import { MESSAGES, baseKind, emailBody, isEmailKind, kindTitle, messageFor } from '@/lib/b2b/facts'
+import { MESSAGES, baseKind, emailBody, isEmailKind, kindLabel } from '@/lib/b2b/facts'
+import { namedMessage } from '@/lib/workflows/message'
 import { isMessageKind } from '@/lib/b2b/jobs'
 import { companyExternalId, companyNote } from '@/lib/b2b/shopify'
 import { sendViaResend, validSignature } from '@/lib/email/resend'
@@ -96,8 +97,8 @@ describe('the flow by email', () => {
   it('names a message the same on both channels', () => {
     expect(['M1', 'E:M1', 'M10:77', 'E:M10:77'].map(baseKind)).toEqual(['M1', 'M1', 'M10', 'M10'])
     expect(isEmailKind('E:M1') && !isEmailKind('M1')).toBe(true)
-    expect(kindTitle('E:M10:77')).toBe('M10 Reorder')
-    expect(messageFor('E:M6', 'TIE')).toBe(MESSAGES.M6_TIE)
+    expect(kindLabel('E:M10:77')).toBe('Reorder')
+    expect(namedMessage('E:M6', 'TIE')?.config.template_name).toBe(MESSAGES.M6_TIE.template)
     for (const k of ['M1', 'E:M1', 'M10:77', 'W2', 'M8B']) expect(isMessageKind(k), k).toBe(true)
     for (const k of ['CAPI:nuevo', 'SHOPIFY_CUSTOMER', 'SHOPIFY_REQUEST']) expect(isMessageKind(k), k).toBe(false)
   })

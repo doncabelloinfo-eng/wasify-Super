@@ -69,9 +69,9 @@ export async function personTookOver(db: any, userId: string, conversationId: st
   await db.from('chatbot_handoffs').update({ resolved_at: now }).eq('conversation_id', conversationId).is('resolved_at', null)
   await db.from('notifications').update({ read_at: now }).eq('user_id', userId).is('read_at', null).like('link', `%${conversationId}%`)
 
-  const { cancelJobs } = await import('./jobs')
+  const { dropReminders } = await import('@/lib/workflows/engine')
   const { data: leads } = await db.from('b2b_leads').select('id').eq('user_id', userId).eq('contact_id', contactId).is('closed_at', null)
-  for (const l of leads ?? []) await cancelJobs(db, l.id, 'a person is handling this chat', { nudgesOnly: true })
+  for (const l of leads ?? []) await dropReminders(db, l.id, 'a person is handling this chat')
 }
 
 /** Nobody answered within two working hours: say it once more, louder. */
