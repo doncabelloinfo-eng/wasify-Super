@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation'
 import { APP_NAME } from '@/lib/brand'
 import {
   IconAnalytics, IconBroadcasts, IconBell, IconCarts, IconCatalog, IconChatbot, IconChevronLeft, IconChevronRight,
-  IconClock, IconContacts, IconDashboard, IconFlows, IconInbox, IconIntegrations, IconPipelines, IconPopup,
+  IconClock, IconCompany, IconContacts, IconDashboard, IconFlows, IconInbox, IconIntegrations, IconPipelines, IconPopup,
   IconChevronDown, IconSegments, IconSettings, IconStore, IconTemplates, LogoMark,
 } from '@/components/icons'
 
@@ -20,6 +20,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', Icon: IconDashboard, group: 'main', tab: true },
   { href: '/inbox', label: 'Inbox', Icon: IconInbox, group: 'main', badgeKey: 'unread', tab: true },
   { href: '/leads', label: 'B2B leads', Icon: IconStore, group: 'main', tab: true },
+  { href: '/companies', label: 'Companies', Icon: IconCompany, group: 'main' },
   { href: '/contacts', label: 'Contacts', Icon: IconContacts, group: 'main' },
   { href: '/flows', label: 'Workflows', Icon: IconFlows, group: 'main' },
   { href: '/templates', label: 'Templates', Icon: IconTemplates, group: 'main' },

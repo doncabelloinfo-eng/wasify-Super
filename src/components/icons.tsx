@@ -89,6 +89,15 @@ export const IconStore = (p: P) => (
   </svg>
 )
 
+/** An office: the wholesale accounts. */
+export const IconCompany = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 21V4.5A1.5 1.5 0 0 1 5.5 3h8A1.5 1.5 0 0 1 15 4.5V21" />
+    <path d="M15 9h3.5A1.5 1.5 0 0 1 20 10.5V21M2.5 21h19" />
+    <path d="M8 7.5h3M8 11.5h3M8 15.5h3" />
+  </svg>
+)
+
 /** A cart left behind — the trolley with a clock. */
 export const IconCarts = (p: P) => (
   <svg {...base(p)}>
